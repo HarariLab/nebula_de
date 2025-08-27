@@ -1,0 +1,6 @@
+executor: slurm
+jobs: 8
+latency-wait: 30
+scheduler: greedy
+default-resources:
+    slurm_account: "pas2713"

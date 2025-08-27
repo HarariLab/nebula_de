@@ -1,0 +1,40 @@
+# envs/nebula_env.yaml
+# Conda environment for NEBULA differential expression pipeline
+# NEBULA package is automatically installed from GitHub during pipeline execution
+
+name: nebula_de
+channels:
+  - conda-forge
+  - bioconda  
+  - r
+
+dependencies:
+  # R and core packages
+  - r-base=4.3.*
+  - r-devtools=2.4.5
+  - r-rfast
+  - r-qs
+  
+  # Single-cell analysis packages
+  - r-seurat=5.0.1
+  - r-matrix=1.6.4
+  - r-leidenbase
+  
+  # Data manipulation and visualization
+  - r-dplyr
+  - r-ggplot2
+  - r-data.table
+  - r-gridextra
+  - r-ggrepel
+  
+  # Bioconductor packages
+  - bioconductor-deseq2
+  - bioconductor-limma
+  - bioconductor-edger
+  - bioconductor-singlecellexperiment
+  
+  # System dependencies
+  - git
+  
+# Note: NEBULA package (lhe17/nebula) is automatically installed from GitHub
+# when the pipeline runs via the setup_nebula rule
