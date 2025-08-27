@@ -29,7 +29,7 @@ The pipeline can handle multiple cell types in one run, and it splits the analys
 1. Clone this repository:
 
 ```bash
-   git clone 
+   git clone https://github.com/HarariLab/nebula_de.git
 ```
 
 2. Install the conda environment specified in `config/config.yaml` (or let the pipeline do it for you if you set `install_nebula: true` in the config file).
