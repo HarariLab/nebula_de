@@ -35,7 +35,7 @@ The pipeline can handle multiple cell types in one run, and it splits the analys
 2. Install the conda environment specified in `config/config.yaml` (or let the pipeline do it for you if you set `install_nebula: true` in the config file).
 
 ```bash  
-conda env create -f workflow/envs/nebula_de.yaml
+bash setup_environment.sh
 ```
 
 3. Modify the `config/config.yaml` file to specify your parameters, input/output directories, and variables of interest.
