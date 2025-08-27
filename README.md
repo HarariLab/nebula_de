@@ -49,6 +49,7 @@ bash setup_environment.sh
   - `target_levels`: The values of the target variable to be tested. For example, if `target_variable` is `diagnosis`, and you want to compare `SAD` vs `Control` and `ADAD` vs `Control`, set `target_levels: ["SAD", "ADAD" "Control"]`.
   - `baseline_level`: (Optional) Baseline level for comparisons. In the previous example, if you set `baseline_level: "Control"`, the pipeline will set the `Control` level as reference level. This sets the direction of the log fold changes (upregulated genes in `SAD` and `ADAD` will have positive logFC values). In this case, the pipeline will also create the non-baseline pairwise comparison `SAD vs ADAD`. But the order of this comparison will be lexographically determined. If you want to create all pairwise comparisons without a baseline, set `baseline_level: null` or leave it empty. In this case, the comparisons will also be lexographically determined.
   - `covariates`: (Optional) List of covariates to include in the model. Should match the column names in the Seurat object metadata.
+  - `id_column`: Column in the metadata for individual IDs (used as random effect in NEBULA)
   - `nebula_params`: Parameters for NEBULA (e.g., `min_cells`, `min_expression`, `fdr_threshold`)
 
 4. Run the pipeline with Snakemake:
