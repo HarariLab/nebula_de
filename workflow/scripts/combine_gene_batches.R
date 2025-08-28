@@ -82,6 +82,8 @@ combined_results <- rbindlist(all_batch_results, fill = TRUE)
 cn <- make_clean_names(colnames(combined_results))
 colnames(combined_results) <- cn
 
+print(colnames(combined_results))
+
 # Remove batch_number column as it's no longer needed for the final results
 if("batch_number" %in% colnames(combined_results)) {
   combined_results$batch_number <- NULL

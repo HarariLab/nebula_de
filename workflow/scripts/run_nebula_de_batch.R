@@ -274,6 +274,11 @@ tryCatch({
   # Extract results
   results <- re$summary
 
+  # easy fix for a column name issue. Not ideal but works for now
+  cn <- colnames(results)
+  cn <- gsub(LEVEL, paste0("_", LEVEL), cn)
+  colnames(results) <- cn
+    
   # Add additional statistics
   # Nebula actually gives logFC as log(e) fold change, convert to log2FC
   # Choose the level you want (or derive from your metadata)
@@ -295,12 +300,12 @@ tryCatch({
       )
     ) %>%
     mutate(
-      !!paste0("abs_log2FC_comparison_group", LEVEL) :=
-        abs(.data[[paste0("log2FC_comparison_group", LEVEL)]])
+      !!paste0("abs_log2FC_comparison_group_", LEVEL) :=
+        abs(.data[[paste0("log2FC_comparison_group_", LEVEL)]])
     ) %>%
     select(-starts_with("logFC"), -gene_id) %>%
     relocate(gene, .before = 1) %>%
-    arrange(.data[[paste0("p_comparison_group", LEVEL)]])
+    arrange(.data[[paste0("p_comparison_group_", LEVEL)]]) 
 
   cat("NEBULA analysis completed.\n")  
   cat("Batch completed successfully!\n")
@@ -317,11 +322,11 @@ tryCatch({
 
   # dynamic columns per comparison level
   dyn_cols <- lapply(LEVEL, function(lv) {
+    lv <- toupper(lv)
     data.frame(
-      !!paste0("p_comparison_group", lv)          := NA_real_,
-      !!paste0("q_comparison_group", lv)          := NA_real_,
-      !!paste0("log2FC_comparison_group", lv)     := NA_real_,
-      !!paste0("abs_log2FC_comparison_group", lv) := NA_real_,
+      !!paste0("p_comparison_group_", lv)          := NA_real_,
+      !!paste0("log2FC_comparison_group_", lv)     := NA_real_,
+      !!paste0("abs_log2FC_comparison_group_", lv) := NA_real_,
       !!paste0("neg_log10_pval_", lv)             := NA_real_
     )
   })
