@@ -8,6 +8,7 @@ sink(error_log, type = "message")
 suppressPackageStartupMessages({
   library(dplyr)
   library(data.table)
+  library(janitor)
 })
 
 # Get parameters from Snakemake
@@ -77,6 +78,10 @@ if(length(all_batch_results) == 0) {
 cat("Combining results from", length(all_batch_results), "batches...\n")
 combined_results <- rbindlist(all_batch_results, fill = TRUE)
 
+# Deal with colnames issues
+cn <- make_clean_names(colnames(combined_results))
+colnames(combined_results) <- cn
+
 # Remove batch_number column as it's no longer needed for the final results
 if("batch_number" %in% colnames(combined_results)) {
   combined_results$batch_number <- NULL
@@ -84,23 +89,25 @@ if("batch_number" %in% colnames(combined_results)) {
 
 cat("Total genes in combined results:", nrow(combined_results), "\n")
 
+# Deal with unwanted characters in the contrast level
 level <- gsub("_.*", "", comparison)
+level <- make_clean_names(level)
 
 # Recalculate q-values (FDR) across all genes
-if(nrow(combined_results) > 0 && !all(is.na(combined_results[[paste0("p_comparison_group", level)]]))) {
+if(nrow(combined_results) > 0 && !all(is.na(combined_results[[paste0("p_comparison_group_", level)]]))) {
   cat("Recalculating FDR across all genes...\n")
 
-  combined_results[[paste0("fdr_comparison_group", level)]] <- p.adjust(
-    combined_results[[paste0("p_comparison_group", level)]], 
+  combined_results[[paste0("fdr_comparison_group_", level)]] <- p.adjust(
+    combined_results[[paste0("p_comparison_group_", level)]], 
     method = adjust_method
   )
   
   # Update significance based on new q-values
-  combined_results$significant <- (combined_results[[paste0("fdr_comparison_group", level)]] < nebula_params$fdr_threshold) & 
-                                  (combined_results[[paste0("abs_log2FC_comparison_group", level)]] > nebula_params$lfc_threshold)
+  combined_results$significant <- (combined_results[[paste0("fdr_comparison_group_", level)]] < nebula_params$fdr_threshold) & 
+                                  (combined_results[[paste0("abs_log2fc_comparison_group_", level)]] > nebula_params$lfc_threshold)
   
   # Sort by FDR
-  combined_results <- combined_results[order(combined_results[[paste0("fdr_comparison_group", level)]]), ]
+  combined_results <- combined_results[order(combined_results[[paste0("fdr_comparison_group_", level)]]), ]
   
   cat("Final significant genes:", sum(combined_results$significant, na.rm = TRUE), "\n")
 

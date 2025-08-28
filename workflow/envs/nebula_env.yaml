@@ -22,6 +22,7 @@ dependencies:
   
   # Data manipulation and visualization
   - r-dplyr
+  - r-janitor
   - r-ggplot2
   - r-data.table
   - r-gridextra
