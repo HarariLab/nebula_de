@@ -60,14 +60,10 @@ cat("\n")
 if(length(batch_genes) == 0 || nrow(count_matrix) == 0) {
   cat("Empty batch detected - creating empty results\n")
   
-  # Create empty results dataframe with standardized columns
+  # Create empty results dataframe with just the gene column
+  # The actual statistics columns will be added when batches are combined
   empty_results <- data.frame(
     gene = character(0),
-    logfc_contrast = numeric(0),
-    se_contrast = numeric(0),
-    p_contrast = numeric(0),
-    abs_logfc_contrast = numeric(0),
-    neg_log10_p_contrast = numeric(0),
     stringsAsFactors = FALSE
   )
   
@@ -145,8 +141,8 @@ tryCatch({
   for(i in seq_along(new_cols)) {
     col <- new_cols[i]
     
-    # Skip the 'gene' column
-    if(col == "gene" || col == "gene_id") {
+    # Skip the 'gene' column - make sure it stays as 'gene'
+    if(tolower(col) == "gene" || col == "gene_id") {
       new_cols[i] <- "gene"
       next
     }
@@ -159,17 +155,15 @@ tryCatch({
       
       # Convert to lowercase and replace special characters
       var_clean <- tolower(var_part)
-      var_clean <- gsub("[^[:alnum:]]", "_", var_clean)
-      var_clean <- gsub("_+", "_", var_clean)
+      var_clean <- gsub("[^[:alnum:]]+", "_", var_clean)
       var_clean <- gsub("^_|_$", "", var_clean)
       
-      # Reconstruct the column name
-      new_cols[i] <- paste0(stat_type, var_clean)
+      # Reconstruct the column name - keep lowercase for statistic type
+      new_cols[i] <- paste0(tolower(stat_type), var_clean)
     } else {
       # For any other columns, just standardize
       new_cols[i] <- tolower(col)
-      new_cols[i] <- gsub("[^[:alnum:]]", "_", new_cols[i])
-      new_cols[i] <- gsub("_+", "_", new_cols[i])
+      new_cols[i] <- gsub("[^[:alnum:]]+", "_", new_cols[i])
       new_cols[i] <- gsub("^_|_$", "", new_cols[i])
     }
   }
@@ -184,7 +178,7 @@ tryCatch({
   # Apply the new column names
   colnames(results) <- new_cols
   
-  # Now we need to identify which column corresponds to our contrast
+  # Now identify which column corresponds to our main contrast
   # The contrast column will contain the comparison_group variable name + contrast level
   
   # Standardize the expected column patterns
@@ -194,7 +188,6 @@ tryCatch({
   contrast_level_clean <- gsub("^_|_$", "", contrast_level_clean)
   
   # Look for columns that likely contain our contrast
-  # This will be "comparison_group" + contrast level (after NEBULA processing)
   expected_pattern <- paste0("comparison_group", contrast_level_clean)
   expected_pattern_alt <- paste0("comparisongroup", contrast_level_clean)
   
@@ -221,34 +214,43 @@ tryCatch({
   if(length(p_contrast_col) > 0) cat("  P-value:", p_contrast_col[1], "\n")
   if(length(se_contrast_col) > 0) cat("  SE:", se_contrast_col[1], "\n")
   
-  # Add calculated columns for the main contrast
+  # Add calculated columns for the main contrast (but not duplicates)
   if(length(logfc_contrast_col) > 0 && length(p_contrast_col) > 0) {
-    # Add absolute logFC
-    results[[paste0("abs_", logfc_contrast_col[1])]] <- abs(results[[logfc_contrast_col[1]]])
+    # Add absolute logFC (using the actual column name, no double underscore)
+    abs_col_name <- sub("^logfc", "abs_logfc", logfc_contrast_col[1])
+    results[[abs_col_name]] <- abs(results[[logfc_contrast_col[1]]])
     
-    # Add negative log10 p-value for volcano plots
-    results[[paste0("neg_log10_", p_contrast_col[1])]] <- 
-      -log10(pmax(results[[p_contrast_col[1]]], .Machine$double.xmin))
+    # Add negative log10 p-value for volcano plots (no double underscore)
+    neg_log_col_name <- sub("^p", "neg_log10_p", p_contrast_col[1])
+    results[[neg_log_col_name]] <- -log10(pmax(results[[p_contrast_col[1]]], .Machine$double.xmin))
     
-    # Also create simplified aliases for the main contrast
-    results$logfc_contrast <- results[[logfc_contrast_col[1]]]
-    results$p_contrast <- results[[p_contrast_col[1]]]
-    if(length(se_contrast_col) > 0) {
-      results$se_contrast <- results[[se_contrast_col[1]]]
-    }
-    results$abs_logfc_contrast <- abs(results$logfc_contrast)
-    results$neg_log10_p_contrast <- -log10(pmax(results$p_contrast, .Machine$double.xmin))
+    cat("\nAdded calculated columns:\n")
+    cat("  ", abs_col_name, "\n")
+    cat("  ", neg_log_col_name, "\n")
+    
+    # Store column names for later use
+    contrast_cols_info <- list(
+      logfc = logfc_contrast_col[1],
+      p = p_contrast_col[1],
+      se = ifelse(length(se_contrast_col) > 0, se_contrast_col[1], NA)
+    )
+  } else {
+    contrast_cols_info <- list(logfc = NA, p = NA, se = NA)
   }
   
   # Remove gene_id if it exists (redundant with gene column)
+  if("gene_id" %in% colnames(results)) {
+    results <- results %>% select(-gene_id)
+  }
+  
+  # Ensure gene column is first and properly named
   results <- results %>%
-    select(-any_of(c("gene_id"))) %>%
     relocate(gene, .before = 1)
   
   # Sort by p-value of the main contrast if available
-  if("p_contrast" %in% colnames(results)) {
+  if(!is.na(contrast_cols_info$p) && contrast_cols_info$p %in% colnames(results)) {
     results <- results %>%
-      arrange(p_contrast)
+      arrange(.data[[contrast_cols_info$p]])
   }
   
   cat("\nFinal column names:\n")
@@ -258,8 +260,9 @@ tryCatch({
   cat("Genes tested:", nrow(results), "\n")
   
   # Find significant genes (p < 0.05 before multiple testing correction)
-  if("p_contrast" %in% colnames(results)) {
-    sig_genes <- sum(results$p_contrast < 0.05, na.rm = TRUE)
+  # Use the stored contrast column info
+  if(!is.na(contrast_cols_info$p) && contrast_cols_info$p %in% colnames(results)) {
+    sig_genes <- sum(results[[contrast_cols_info$p]] < 0.05, na.rm = TRUE)
     cat("Genes with p < 0.05:", sig_genes, "\n")
   }
   
