@@ -119,6 +119,7 @@ print(f"Comparison mode: {'Baseline-centered' if BASELINE_LEVEL else 'All pairwi
 print(f"Comparisons to run: {', '.join(COMPARISONS)}")
 print(f"Nebula model: {MODEL}")
 print(f"Nebula method: {METHOD}")
+print(f"P-value adjustment: {ADJ_METHOD}")
 print(f"")
 print(f"=== Memory Management ===")
 print(f"Gene split factor: {GENE_SPLIT_FACTOR}")
@@ -126,7 +127,14 @@ print(f"Gene batches: {len(GENE_BATCHES)}")
 print(f"Custom gene list: {CUSTOM_GENE_LIST if CUSTOM_GENE_LIST else 'None (test all genes)'}")
 print(f"Include offset: {INCLUDE_OFFSET}")
 print(f"")
+print(f"=== Output Structure ===")
+print(f"Results directory: {OUTPUT_DIR}/final_results/")
+print(f"Files per comparison/cell type:")
+print(f"  - *_final_de_results.csv (complete results with adjusted p-values)")
+print(f"  - *_significant_genes.txt (list of significant genes)")
+print(f"")
 print(f"Total analyses: {len(COMPARISONS)} comparisons × {len(CELL_TYPES)} cell types × {len(GENE_BATCHES)} batches = {len(COMPARISONS) * len(CELL_TYPES) * len(GENE_BATCHES)}")
+print(f"Total output files: {len(COMPARISONS) * len(CELL_TYPES) * 2} (results + gene lists)")
 print(f"=========================================")
 print(f"")
 print(f"")
@@ -134,8 +142,16 @@ print(f"")
 # Define all output files that should be created
 rule all:
     input:
-        de_results=expand(
-            "{output_dir}/diff_exp/{comparison}/{cell_type}_nebula_results_combined.csv",
+        # Final combined results with adjusted p-values
+        final_results=expand(
+            "{output_dir}/final_results/{comparison}/{cell_type}_final_de_results.csv",
+            output_dir=OUTPUT_DIR,
+            comparison=SANITIZED_COMPARISONS,
+            cell_type=CELL_TYPES
+        ),
+        # Significant genes lists
+        sig_genes=expand(
+            "{output_dir}/final_results/{comparison}/{cell_type}_significant_genes.txt",
             output_dir=OUTPUT_DIR,
             comparison=SANITIZED_COMPARISONS,
             cell_type=CELL_TYPES
@@ -154,36 +170,70 @@ if INSTALL_NEBULA:
         script:
             "scripts/install_nebula.R"
 
-# Rule: Run NEBULA differential expression for each gene batch
-rule run_nebula_de_batch:
+# Preprocess data for NEBULA analysis
+rule preprocess_for_nebula:
     input:
         seurat_obj = get_seurat_file,
         **({"nebula_flag": f"{OUTPUT_DIR}/setup/nebula_installed.flag"} if INSTALL_NEBULA else {})
     output:
-        # Outputs for each gene batch
-        results=f"{OUTPUT_DIR}/diff_exp/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_results.csv",
-        summary=f"{OUTPUT_DIR}/diff_exp/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_summary.txt"
+        # Master info file (always created)
+        preprocessed_data = f"{OUTPUT_DIR}/preprocessed/{{comparison}}/{{cell_type}}_preprocessed.qs",
+        preprocessing_summary = f"{OUTPUT_DIR}/preprocessed/{{comparison}}/{{cell_type}}_preprocessing_summary.txt",
+        # Batch-specific files (created when GENE_SPLIT_FACTOR > 1)
+        # Using dynamic() to handle variable number of batch files
+        batch_files = [f"{OUTPUT_DIR}/preprocessed/{{comparison}}/{{cell_type}}_preprocessed_batch_{i}.qs" 
+                      for i in range(1, GENE_SPLIT_FACTOR + 1)] if GENE_SPLIT_FACTOR > 1 else []
     params:
-        # Parameters passed to R script
-        id_column=ID_COLUMN,
-        target_variable=TARGET_VARIABLE,
-        comparison=lambda wildcards: COMPARISON_MAP[wildcards.comparison],
-        covariates=COVARIATES,                 
-        baseline_level=BASELINE_LEVEL if BASELINE_LEVEL else "", 
-        model=MODEL,
-        method=METHOD,
-        cell_type=lambda wildcards: wildcards.cell_type,
-        batch_number=lambda wildcards: int(wildcards.batch),
-        total_batches=GENE_SPLIT_FACTOR,
-        custom_gene_list=CUSTOM_GENE_LIST if CUSTOM_GENE_LIST else "",
-        include_offset=INCLUDE_OFFSET,
-        offset_column=OFFSET_COLUMN
+        id_column = ID_COLUMN,
+        target_variable = TARGET_VARIABLE,
+        comparison = lambda wildcards: COMPARISON_MAP[wildcards.comparison],
+        covariates = COVARIATES,
+        baseline_level = BASELINE_LEVEL if BASELINE_LEVEL else "",
+        cell_type = lambda wildcards: wildcards.cell_type,
+        total_batches = GENE_SPLIT_FACTOR,
+        custom_gene_list = CUSTOM_GENE_LIST if CUSTOM_GENE_LIST else "",
+        include_offset = INCLUDE_OFFSET,
+        offset_column = OFFSET_COLUMN,
+        min_cells = config["nebula_params"]["min_cells"],
+        min_expression = config["nebula_params"]["min_expression"]
     resources:
-        mem_mb=20000,  # Adjust memory as needed
-        time="02:00:00"  # Adjust time as needed
+        mem_mb = 30000,
+        time = "01:00:00"
     log:
-        stdout="logs/{comparison}/{cell_type}/batch_{batch}_nebula.out",
-        stderr="logs/{comparison}/{cell_type}/batch_{batch}_nebula.err"
+        stdout = "logs/preprocessing/{comparison}/{cell_type}_preprocessing.out",
+        stderr = "logs/preprocessing/{comparison}/{cell_type}_preprocessing.err"
+    benchmark:
+        "benchmarks/preprocessing/{comparison}/{cell_type}_preprocessing.txt"
+    conda:
+        config["conda_env"]
+    script:
+        "scripts/preprocess_for_nebula.R"
+
+# Run NEBULA differential expression for each gene batch
+rule run_nebula_de_batch:
+    input:
+        preprocessed_data = lambda wildcards: (
+            f"{OUTPUT_DIR}/preprocessed/{wildcards.comparison}/{wildcards.cell_type}_preprocessed_batch_{wildcards.batch}.qs"
+            if GENE_SPLIT_FACTOR > 1
+            else f"{OUTPUT_DIR}/preprocessed/{wildcards.comparison}/{wildcards.cell_type}_preprocessed.qs"
+        )
+    output:
+        results = f"{OUTPUT_DIR}/diff_exp/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_results.csv",
+        summary = f"{OUTPUT_DIR}/diff_exp/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_summary.txt"
+    params:
+        model = MODEL,
+        method = METHOD,
+        cell_type = lambda wildcards: wildcards.cell_type,
+        comparison = lambda wildcards: COMPARISON_MAP[wildcards.comparison],
+        batch_number = lambda wildcards: int(wildcards.batch),
+        total_batches = GENE_SPLIT_FACTOR,
+        include_offset = INCLUDE_OFFSET
+    resources:
+        mem_mb = 15000,
+        time = "02:00:00"
+    log:
+        stdout = "logs/{comparison}/{cell_type}/batch_{batch}_nebula.out",
+        stderr = "logs/{comparison}/{cell_type}/batch_{batch}_nebula.err"
     benchmark:
         "benchmarks/{comparison}/{cell_type}/batch_{batch}_nebula.txt"
     conda:
@@ -201,16 +251,17 @@ rule combine_gene_batches:
             batch=GENE_BATCHES
         )
     output:
-        combined_results=f"{OUTPUT_DIR}/diff_exp/{{comparison}}/{{cell_type}}_nebula_results_combined.csv"
+        combined_results = f"{OUTPUT_DIR}/final_results/{{comparison}}/{{cell_type}}_final_de_results.csv",
+        significant_genes = f"{OUTPUT_DIR}/final_results/{{comparison}}/{{cell_type}}_significant_genes.txt"
     params:
-        cell_type=lambda wildcards: wildcards.cell_type,
-        comparison=lambda wildcards: wildcards.comparison,
-        total_batches=GENE_SPLIT_FACTOR,
-        custom_gene_list=CUSTOM_GENE_LIST if CUSTOM_GENE_LIST else "",
-        adjust_method=ADJ_METHOD
+        cell_type = lambda wildcards: wildcards.cell_type,
+        comparison = lambda wildcards: wildcards.comparison,
+        total_batches = GENE_SPLIT_FACTOR,
+        custom_gene_list = CUSTOM_GENE_LIST if CUSTOM_GENE_LIST else "",
+        adjust_method = ADJ_METHOD
     log:
-        stdout="logs/{comparison}/{cell_type}_combine_batches.out",
-        stderr="logs/{comparison}/{cell_type}_combine_batches.err"
+        stdout = "logs/{comparison}/{cell_type}_combine_batches.out",
+        stderr = "logs/{comparison}/{cell_type}_combine_batches.err"
     conda:
         config["conda_env"]
     script:
