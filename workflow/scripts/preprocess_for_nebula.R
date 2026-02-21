@@ -135,7 +135,7 @@ if(length(available_covariates) > 0) {
 
 # Step 4: Extract count matrix
 cat("\nStep 4: Extracting count matrix...\n")
-count_matrix <- GetAssayData(seurat_filtered, assay = "RNA", slot = "counts")
+count_matrix <- GetAssayData(seurat_filtered, assay = "RNA", layer = "counts")
 cat("  Matrix dimensions:", nrow(count_matrix), "genes x", ncol(count_matrix), "cells\n")
 
 # Clean up Seurat objects to free memory

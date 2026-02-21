@@ -4,3 +4,13 @@ latency-wait: 30
 scheduler: greedy
 default-resources:
     slurm_account: "pas2713"
+set-resources:
+    preprocess_for_nebula:
+        mem_mb: 80000
+        runtime: 60
+    run_nebula_de_batch:
+        mem_mb: 15000
+        runtime: 120
+    combine_gene_batches:
+        mem_mb: 8000
+        runtime: 30
