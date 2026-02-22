@@ -15,38 +15,37 @@ output_dir: "results"
 # The pipeline expects files named: {cell_type}_seurat.rds in the input directory
 cell_types:
   - astrocytes
-  # - microglia
-  # - oligodendrocytes
-  # - opcs
-  # - inhibitory
-  # - excitatory
-  # - vascular.niche
+  - microglia
+  - oligos
+  - opcs
+  - inhibitory
+  - excitatory
 
 # Target variable for differential expression
 # This should be a column name in the Seurat object metadata
-target_variable: "Case_sub_status"
+target_variable: "Status"
 
 # Levels of the target variable
 # All possible values that the target_variable can take
 target_levels:
-  - "sporadic"
-  - "CT old"
+  - "Neuro_ADAD"
+  - "Neuro_CO"
 
 # Baseline level for comparisons (OPTIONAL)
 # If specified: creates baseline-centered comparisons (state vs baseline + non-baseline pairs)
 # If not specified or set to null: creates ALL possible pairwise comparisons
-baseline_level: "CT old"
+baseline_level: "Neuro_CO"
 
 # Covariates to include in the model (optional)
 # These should be column names in the Seurat object metadata
 covariates: 
-  - "Age_of_death"
-  - "Sex"
+  - "AOD"
+  - "Gender"
 
 memory_management:
   # Split analysis by number of gene batches (set to 1 to disable splitting)
   # Useful for large datasets to reduce memory usage
-  gene_split_factor: 30
+  gene_split_factor: 10
   
   # Custom gene list file (optional)
   # If provided, only these genes will be tested
@@ -77,3 +76,11 @@ nebula_params:
   method: "LN"  # Options: 'LN' or 'HL'
   # Column in metadata for offset (if include_offset is true)
   offset_column: "nCount_RNA"
+
+# Stratified analysis (optional)
+# When set, the pipeline runs DE separately within each level of this metadata variable.
+# "all" is always included and corresponds to the original unstratified analysis
+# (no cell subsetting, all covariates retained).
+# Set stratify_by to null to run only the unstratified analysis.
+stratify_by: "Gender"        # e.g. "Sex"
+stratify_levels: ["Female", "Male"]    # e.g. ["Female", "Male"] — required when stratify_by is set

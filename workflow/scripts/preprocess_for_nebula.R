@@ -30,6 +30,8 @@ include_offset <- snakemake@params$include_offset
 offset_column <- snakemake@params$offset_column
 min_cells <- snakemake@params$min_cells
 min_expression <- snakemake@params$min_expression
+strat_variable <- snakemake@params$strat_variable
+strat_level    <- snakemake@params$strat_level
 
 # Handle optional parameters
 has_baseline <- !is.null(baseline_level) && baseline_level != ""
@@ -39,6 +41,7 @@ cat("=== NEBULA Data Preprocessing ===\n")
 cat("Cell type:", cell_type, "\n")
 cat("Comparison:", comparison, "\n")
 cat("Target variable:", target_variable, "\n")
+cat("Stratum:", ifelse(strat_level == "all", "all (unstratified)", paste(strat_variable, "==", strat_level)), "\n")
 cat("Total batches planned:", total_batches, "\n")
 cat("Include offset:", include_offset, "\n")
 cat("Custom gene list:", ifelse(use_custom_genes, custom_gene_list, "None"), "\n")
@@ -60,6 +63,23 @@ if(grepl("\\.qs$", seurat_file, ignore.case = TRUE)) {
 }
 cat("  Total cells:", ncol(seurat_obj), "\n")
 cat("  Total genes:", nrow(seurat_obj), "\n")
+
+# Step 1b: Stratification subsetting (before comparison-level filtering)
+cat("\nStep 1b: Stratification...\n")
+if (!is.null(strat_variable) && strat_variable != "" && strat_level != "all") {
+  if (!(strat_variable %in% colnames(seurat_obj@meta.data))) {
+    stop(paste("Stratification column", strat_variable, "not found in metadata"))
+  }
+  cells_strat <- seurat_obj@meta.data[[strat_variable]] == strat_level
+  if (sum(cells_strat) == 0) {
+    stop(paste("No cells found for stratum:", strat_variable, "==", strat_level))
+  }
+  seurat_obj <- subset(seurat_obj, cells = colnames(seurat_obj)[cells_strat])
+  cat("  Stratifying by:", strat_variable, "==", strat_level, "\n")
+  cat("  Cells after stratification:", ncol(seurat_obj), "\n")
+} else {
+  cat("  No stratification — using all cells\n")
+}
 
 # Step 2: Parse comparison and filter cells
 cat("\nStep 2: Filtering cells for comparison...\n")
@@ -223,6 +243,20 @@ if(length(genes_to_test) == 0) {
 
 # Step 6: Prepare design matrix
 cat("\nStep 6: Preparing design matrix...\n")
+
+# Filter out covariates with zero variance (e.g., the stratification variable itself)
+filtered_covariates <- c()
+for(cov in available_covariates) {
+  unique_vals <- unique(metadata[[cov]])
+  # Ignore NAs when counting unique values
+  unique_vals <- unique_vals[!is.na(unique_vals)]
+  if(length(unique_vals) > 1) {
+    filtered_covariates <- c(filtered_covariates, cov)
+  } else {
+    cat("  Dropping covariate with zero variance:", cov, "\n")
+  }
+}
+available_covariates <- filtered_covariates
 
 # Create formula
 if(length(available_covariates) > 0) {
@@ -416,6 +450,8 @@ summary_lines <- c(
   "Cell Type and Comparison:",
   paste("  Cell type:", cell_type),
   paste("  Comparison:", comparison),
+  paste("  Stratum:", ifelse(strat_level == "all", "all (unstratified)",
+                             paste(strat_variable, "==", strat_level))),
   paste("  Contrast level:", contrast_level),
   paste("  Reference level:", reference_level),
   "",
