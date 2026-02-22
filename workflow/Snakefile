@@ -44,7 +44,7 @@ def generate_comparisons():
     2. WITHOUT baseline level (baseline_level = None):
        - Compare ALL possible pairs: every level vs every other level
     
-    Returns list of comparison strings in format: "level1_level2"
+    Returns list of comparison strings in format: "level1__level2" (double underscore separator)
     where level1 is compared TO level2 (level1 - level2)
     """
     comparisons = []
@@ -57,17 +57,17 @@ def generate_comparisons():
         # Baseline comparisons: each level vs baseline (level - baseline)
         for level in TARGET_LEVELS:
             if level != BASELINE_LEVEL:
-                comparisons.append(f"{level}_{BASELINE_LEVEL}")
+                comparisons.append(f"{level}__{BASELINE_LEVEL}")
         
         # Non-baseline pairwise comparisons
         non_baseline_levels = [level for level in TARGET_LEVELS if level != BASELINE_LEVEL]
         for level1, level2 in itertools.combinations(non_baseline_levels, 2):
-            comparisons.append(f"{level1}_{level2}")
+            comparisons.append(f"{level1}__{level2}")
     
     else:
         # Mode 2: All possible pairwise comparisons
         for level1, level2 in itertools.combinations(TARGET_LEVELS, 2):
-            comparisons.append(f"{level1}_{level2}")
+            comparisons.append(f"{level1}__{level2}")
     
     return comparisons
 

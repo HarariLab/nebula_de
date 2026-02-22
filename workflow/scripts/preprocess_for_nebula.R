@@ -63,7 +63,7 @@ cat("  Total genes:", nrow(seurat_obj), "\n")
 
 # Step 2: Parse comparison and filter cells
 cat("\nStep 2: Filtering cells for comparison...\n")
-comparison_levels <- strsplit(comparison, "_")[[1]]
+comparison_levels <- strsplit(comparison, "__")[[1]]
 level1 <- comparison_levels[1]
 level2 <- comparison_levels[2]
 cat("  Comparing:", level1, "vs", level2, "\n")
