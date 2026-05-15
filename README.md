@@ -57,9 +57,18 @@ bash setup_environment.sh
 Pipeline wrote and tested with Snakemake v9.3.2.
 
 ```bash
-# On the root directory of the cloned repository, run:
-snakemake --use-conda --jobs 10
+# On the root directory of the cloned repository, choose a profile:
+
+# Local execution (no scheduler):
+snakemake --workflow-profile profiles/local
+
+# SLURM cluster:
+snakemake --workflow-profile profiles/slurm
 ```
+
+Each profile (`profiles/local/config.yaml` and `profiles/slurm/config.yaml`)
+sets the executor, conda usage, parallelism, and per-rule resources. Edit the
+profile file to adjust cores, memory, runtime, or the SLURM account.
 
 ## Outputs
 

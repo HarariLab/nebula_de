@@ -1,7 +1,11 @@
+# SLURM execution profile
+# Run with: snakemake --workflow-profile profiles/slurm
 executor: slurm
 jobs: 8
 latency-wait: 30
 scheduler: greedy
+software-deployment-method:
+  - conda
 default-resources:
     slurm_account: "pas2713"
 set-resources:

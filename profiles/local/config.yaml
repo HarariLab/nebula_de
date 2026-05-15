@@ -1,0 +1,23 @@
+# Local execution profile (no SLURM)
+# Run with: snakemake --workflow-profile profiles/local
+executor: local
+cores: 8
+jobs: 4
+latency-wait: 30
+scheduler: greedy
+software-deployment-method:
+  - conda
+
+# Per-rule resource hints. With the local executor these are advisory:
+# Snakemake will avoid scheduling jobs whose combined mem_mb exceeds the
+# machine's available memory, but won't enforce per-job limits.
+set-resources:
+    preprocess_for_nebula:
+        mem_mb: 80000
+        runtime: 60
+    run_nebula_de_batch:
+        mem_mb: 15000
+        runtime: 120
+    combine_gene_batches:
+        mem_mb: 8000
+        runtime: 30
