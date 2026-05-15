@@ -71,6 +71,11 @@ if (!is.null(strat_variable) && strat_variable != "" && strat_level != "all") {
     stop(paste("Stratification column", strat_variable, "not found in metadata"))
   }
   cells_strat <- seurat_obj@meta.data[[strat_variable]] == strat_level
+  n_na <- sum(is.na(cells_strat))
+  cells_strat[is.na(cells_strat)] <- FALSE
+  if (n_na > 0) {
+    cat("  Dropping", n_na, "cells with NA in", strat_variable, "\n")
+  }
   if (sum(cells_strat) == 0) {
     stop(paste("No cells found for stratum:", strat_variable, "==", strat_level))
   }
