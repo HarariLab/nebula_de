@@ -56,6 +56,8 @@ bash setup_environment.sh
 
 Pipeline wrote and tested with Snakemake v9.3.2.
 
+Two profiles were included: local and slurm. These can be configured as desired. The local profile is intended for local execution (e.g. DORA) and the slurm is for slurm scheduler (e.g. OSC).
+
 ```bash
 # On the root directory of the cloned repository, choose a profile:
 
