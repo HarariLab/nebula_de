@@ -16,6 +16,7 @@ dependencies:
   - r-qs
   - r-data.table
   - r-rcppparallel
+  - r-nloptr
   
   # Single-cell analysis packages
   - r-seurat=5.0.1
