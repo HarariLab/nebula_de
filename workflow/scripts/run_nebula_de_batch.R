@@ -129,7 +129,17 @@ tryCatch({
   
   # Extract and process results
   results <- re$summary
-  
+
+  # NEBULA's summary contains both an integer 'gene' column (row index) and a
+  # 'gene_id' column with the actual gene names. Drop the index and promote
+  # gene_id to be the canonical gene column.
+  if("gene_id" %in% colnames(results)) {
+    if("gene" %in% colnames(results)) {
+      results$gene <- NULL
+    }
+    colnames(results)[colnames(results) == "gene_id"] <- "gene"
+  }
+
   # Get original column names
   orig_cols <- colnames(results)
   cat("\nOriginal NEBULA column names:\n")
