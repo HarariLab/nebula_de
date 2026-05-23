@@ -1,6 +1,17 @@
-results/*
-data/*
-logs/*
-benchmarks/*
-.snakemake/*
-.venv/*
+# Allowlist-style .gitignore — ignore everything by default,
+# then explicitly track source-controlled paths.
+
+# Ignore everything at the repo root
+/*
+
+# Re-allow tracked top-level files and directories
+!/.gitignore
+!/README.md
+!/setup_environment.sh
+!/profiles/
+!/workflow/
+
+# Track config/ but only the template file inside it
+!/config/
+/config/*
+!/config/config.template.yaml

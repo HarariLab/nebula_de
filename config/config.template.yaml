@@ -9,7 +9,7 @@ install_nebula: false
 
 # Input and output directories
 input_dir: "data/seurat_objects"
-output_dir: "results"
+output_dir: "results_retromer"
 
 # Cell types to analyze (corresponding to Seurat object filenames)
 # The pipeline expects files named: {cell_type}_seurat.rds in the input directory
@@ -23,35 +23,37 @@ cell_types:
 
 # Target variable for differential expression
 # This should be a column name in the Seurat object metadata
-target_variable: "Status"
+target_variable: "nAPOE"
 
 # Levels of the target variable
 # All possible values that the target_variable can take
 target_levels:
-  - "Neuro_ADAD"
-  - "Neuro_CO"
+  - "23"
+  - "24"
+  - "33"
+  - "34"
+  - "44"
 
 # Baseline level for comparisons (OPTIONAL)
 # If specified: creates baseline-centered comparisons (state vs baseline + non-baseline pairs)
 # If not specified or set to null: creates ALL possible pairwise comparisons
-baseline_level: "Neuro_CO"
+baseline_level: "44"
 
 # Covariates to include in the model (optional)
 # These should be column names in the Seurat object metadata
 covariates: 
   - "AOD"
-  - "Gender"
 
 memory_management:
   # Split analysis by number of gene batches (set to 1 to disable splitting)
   # Useful for large datasets to reduce memory usage
-  gene_split_factor: 10
+  gene_split_factor: 1
   
   # Custom gene list file (optional)
   # If provided, only these genes will be tested
   # Supports txt or csv format with one gene per line/row
   # Set to null or empty string to test all genes
-  #custom_gene_list: "data/gene_list/genes.txt"
+  custom_gene_list: "data/gene_list/genes.txt"
   
   # Include offset (library size) in the model
   # Recommended for proper normalization
@@ -82,8 +84,8 @@ nebula_params:
 # "all" is always included and corresponds to the original unstratified analysis
 # (no cell subsetting, all covariates retained).
 # Set stratify_by to null to run only the unstratified analysis.
-stratify_by: "Gender"        # e.g. "Sex"
-stratify_levels: ["Female", "Male"]    # e.g. ["Female", "Male"] — required when stratify_by is set
+stratify_by: null        # e.g. "Sex"
+#stratify_levels: ["Female", "Male"]    # e.g. ["Female", "Male"] — required when stratify_by is set
 
 # Interaction terms (optional)
 # Each list entry triggers a separate pipeline run with that single interaction
