@@ -51,6 +51,8 @@ bash setup_environment.sh
   - `covariates`: (Optional) List of covariates to include in the model. Should match the column names in the Seurat object metadata.
   - `id_column`: Column in the metadata for individual IDs (used as random effect in NEBULA)
   - `nebula_params`: Parameters for NEBULA (e.g., `min_cells`, `min_expression`, `fdr_threshold`)
+  - `stratify_by` / `stratify_levels`: (Optional) Run the DE analysis separately within each level of a metadata variable, in addition to the unstratified `all` run.
+  - `interactions`: (Optional) List of interaction terms to add to the model — one per pipeline run. Each entry is a single interaction such as `"comparison_group:Gender"` or `"comparison_group:Gender:APOE"`. Use the literal token `comparison_group` to refer to the target-variable contrast. For each interaction, all main effects and lower-order interactions among the participating variables are added automatically (principle of marginality). **Cannot be combined with `stratify_by`** — set one or the other.
 
 4. Run the pipeline with Snakemake:
 
@@ -74,11 +76,22 @@ profile file to adjust cores, memory, runtime, or the SLURM account.
 
 ## Outputs
 
-The results will be saved in the specified `output_dir`. For each cell type and comparison, a combined results table will be generated, containing the following columns:
+The results will be saved in the specified `output_dir` under the path
+`final_results/{stratum}/{interaction}/{comparison}/`. `{stratum}` is `all` for
+the unstratified run (plus one directory per stratum if `stratify_by` is set);
+`{interaction}` is `none` when no interaction is configured (plus one directory
+per configured interaction otherwise).
 
-- `gene`: Gene name
-- `log2FC*`: Log2FC values for the variables included in the model (target variable and covariates). Nebula returns the logFC (in ln scale), so we convert it to log2 scale. 
-- `p_*`: P-values for the variables included in the model (target variable and covariates).
-- `neg_log10_p_*`: -log10 transformed p-values for the variables included in the model (target variable and covariates). 
-- `abs_log2FC*`: Absolute log2FC values for the target variable.
-- `fdr_*`: FDR-adjusted p-values for the target variable. 
+For each cell type, comparison, stratum and interaction, three files are written:
+
+- `*_final_de_results.csv` — combined results with the following columns:
+  - `gene`: Gene name
+  - `log2FC*`: Log2FC values for the variables included in the model (target variable and covariates). Nebula returns the logFC (in ln scale), so we convert it to log2 scale.
+  - `p_*`: P-values for every model term (main effects, covariates, interaction if configured).
+  - `neg_log10_p_*`: -log10 transformed p-values for the variables included in the model.
+  - `abs_log2FC*`: Absolute log2FC values.
+  - `padj_*` / `fdr_*`: Adjusted p-values for every term.
+  - `significant`: Boolean flag for the **main contrast** (target-variable effect).
+  - `significant_interaction`: Boolean flag for the **interaction term** (only meaningful when `interactions` is configured).
+- `*_significant_genes.txt` — genes significant for the main contrast.
+- `*_significant_genes_interaction.txt` — genes significant for the interaction term (empty for runs without an interaction, or when the interaction does not involve the target variable).

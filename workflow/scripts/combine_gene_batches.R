@@ -14,20 +14,24 @@ suppressPackageStartupMessages({
 batch_result_files <- snakemake@input$batch_results
 combined_results_file <- snakemake@output$combined_results
 significant_genes_file <- snakemake@output$significant_genes
+significant_genes_interaction_file <- snakemake@output$significant_genes_interaction
 
 cell_type <- snakemake@params$cell_type
 comparison <- snakemake@params$comparison
 total_batches <- snakemake@params$total_batches
 custom_gene_list <- snakemake@params$custom_gene_list
 adjust_method <- snakemake@params$adjust_method
+interaction <- snakemake@params$interaction
 
 # Load configuration
 config <- snakemake@config
 nebula_params <- config$nebula_params
 fdr_threshold <- nebula_params$fdr_threshold
 lfc_threshold <- nebula_params$lfc_threshold
+target_variable <- config$target_variable
 
 use_custom_genes <- !is.null(custom_gene_list) && custom_gene_list != ""
+has_interaction <- !is.null(interaction) && interaction != "" && interaction != "none"
 
 cat("=== Combining NEBULA Batch Results ===\n")
 cat("Cell type:", cell_type, "\n")
@@ -201,6 +205,63 @@ for(p_col in other_p_cols) {
   }
 }
 
+# Identify the interaction term columns (when an interaction was configured)
+# and compute a separate significance flag for downstream gene-list output.
+interaction_cols <- list(logfc = NA, p = NA, padj = NA, abs_logfc = NA)
+if(has_interaction) {
+  combined_results$significant_interaction <- FALSE
+  raw_atoms <- strsplit(interaction, ":", fixed = TRUE)[[1]]
+  raw_atoms <- trimws(raw_atoms)
+  raw_atoms <- raw_atoms[raw_atoms != ""]
+  interaction_atoms <- vapply(raw_atoms, function(v) {
+    if(v == "comparison_group" || v == target_variable) "comparison_group" else v
+  }, character(1))
+  atom_patterns <- vapply(interaction_atoms, function(v) {
+    vc <- tolower(v)
+    vc <- gsub("[^[:alnum:]]+", "_", vc)
+    gsub("^_|_$", "", vc)
+  }, character(1))
+
+  candidate_logfc <- grep("^logfc_", colnames(combined_results), value = TRUE)
+  for(a in atom_patterns) candidate_logfc <- grep(a, candidate_logfc, value = TRUE)
+  if(length(candidate_logfc) > 0) {
+    atom_hits <- vapply(candidate_logfc, function(col) {
+      sum(vapply(atom_patterns, function(a) grepl(a, col), logical(1)))
+    }, integer(1))
+    candidate_logfc <- candidate_logfc[atom_hits == length(atom_patterns)]
+  }
+
+  if(length(candidate_logfc) >= 1) {
+    interaction_cols$logfc     <- candidate_logfc[1]
+    interaction_cols$p         <- sub("^logfc_", "p_",         interaction_cols$logfc)
+    interaction_cols$padj      <- sub("^logfc_", "padj_",      interaction_cols$logfc)
+    interaction_cols$abs_logfc <- sub("^logfc_", "abs_logfc_", interaction_cols$logfc)
+
+    cat("\nIdentified interaction columns:\n")
+    cat("  LogFC:", interaction_cols$logfc, "\n")
+    cat("  P-value:", interaction_cols$p, "\n")
+    cat("  Padj:", interaction_cols$padj, "\n")
+    cat("  Abs LogFC:", interaction_cols$abs_logfc, "\n")
+
+    have_all <- all(c(interaction_cols$padj, interaction_cols$abs_logfc) %in% colnames(combined_results))
+    if(have_all) {
+      combined_results$significant_interaction <-
+        (combined_results[[interaction_cols$padj]]      < fdr_threshold) &
+        (combined_results[[interaction_cols$abs_logfc]] > lfc_threshold)
+      combined_results$significant_interaction[is.na(combined_results$significant_interaction)] <- FALSE
+      cat("Interaction-significant genes (padj <", fdr_threshold, "& |logFC| >", lfc_threshold, "):",
+          sum(combined_results$significant_interaction, na.rm = TRUE), "\n")
+    } else {
+      cat("WARNING: interaction padj or abs_logfc column missing — cannot compute interaction significance.\n")
+    }
+  } else {
+    cat("\nWARNING: no NEBULA column matched all interaction atoms (",
+        paste(atom_patterns, collapse = ", "),
+        ") — interaction term may not have been estimable. ",
+        "Interaction significant-genes file will be empty.\n", sep = "")
+  }
+}
+
 # Order columns in a logical way
 cat("\n=== Organizing output columns ===\n")
 
@@ -218,11 +279,13 @@ padj_cols <- sort(grep("^padj_", all_cols, value = TRUE))
 abs_cols <- sort(grep("^abs_", all_cols, value = TRUE))
 neg_log_cols <- sort(grep("^neg_log", all_cols, value = TRUE))
 
-# Add significant column if it exists
+# Add significant flags if they exist
+other_cols <- character(0)
 if("significant" %in% all_cols) {
-  other_cols <- "significant"
-} else {
-  other_cols <- character(0)
+  other_cols <- c(other_cols, "significant")
+}
+if("significant_interaction" %in% all_cols) {
+  other_cols <- c(other_cols, "significant_interaction")
 }
 
 # Any remaining columns
@@ -273,6 +336,31 @@ if("significant" %in% colnames(combined_results) && "gene" %in% colnames(combine
   # Create empty file if significance not calculated
   writeLines(character(0), significant_genes_file)
   cat("Significance not calculated or gene column missing - created empty file\n")
+}
+
+# Write the interaction-significant genes file (always, possibly empty).
+# Only populated when an interaction was configured for this run AND the
+# interaction term was successfully estimated.
+if(has_interaction &&
+   "significant_interaction" %in% colnames(combined_results) &&
+   "gene" %in% colnames(combined_results)) {
+  significant_interaction_genes <- combined_results[combined_results$significant_interaction == TRUE, ]$gene
+  significant_interaction_genes <- significant_interaction_genes[
+    !is.na(significant_interaction_genes) & significant_interaction_genes != ""]
+
+  if(length(significant_interaction_genes) > 0) {
+    writeLines(significant_interaction_genes, significant_genes_interaction_file)
+    cat("Interaction-significant genes list saved to:",
+        basename(significant_genes_interaction_file), "\n")
+    cat("  Number of genes:", length(significant_interaction_genes), "\n")
+  } else {
+    writeLines(character(0), significant_genes_interaction_file)
+    cat("No interaction-significant genes found - created empty file\n")
+  }
+} else {
+  # No interaction configured (or no significance computed) — empty placeholder.
+  writeLines(character(0), significant_genes_interaction_file)
+  cat("Interaction-significant genes file created (empty — no interaction in this run)\n")
 }
 
 # Print final summary

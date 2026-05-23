@@ -48,12 +48,16 @@ id_column <- batch_data$id_column
 offset_values <- batch_data$offset_values
 contrast_level <- batch_data$contrast_level
 reference_level <- batch_data$reference_level
+interaction_term <- if(!is.null(batch_data$interaction_term)) batch_data$interaction_term else ""
+interaction_vars <- if(!is.null(batch_data$interaction_vars)) batch_data$interaction_vars else character(0)
+has_interaction <- nzchar(interaction_term)
 
 cat("Batch data loaded:\n")
 cat("  Genes in batch:", length(batch_genes), "\n")
 cat("  Cells:", ncol(count_matrix), "\n")
 cat("  Contrast level:", contrast_level, "\n")
 cat("  Reference level:", reference_level, "\n")
+cat("  Interaction:", ifelse(has_interaction, interaction_term, "None (additive)"), "\n")
 cat("\n")
 
 # Check if this is an empty batch
@@ -219,15 +223,15 @@ tryCatch({
     # Add absolute logFC (using the actual column name, no double underscore)
     abs_col_name <- sub("^logfc", "abs_logfc", logfc_contrast_col[1])
     results[[abs_col_name]] <- abs(results[[logfc_contrast_col[1]]])
-    
+
     # Add negative log10 p-value for volcano plots (no double underscore)
     neg_log_col_name <- sub("^p", "neg_log10_p", p_contrast_col[1])
     results[[neg_log_col_name]] <- -log10(pmax(results[[p_contrast_col[1]]], .Machine$double.xmin))
-    
+
     cat("\nAdded calculated columns:\n")
     cat("  ", abs_col_name, "\n")
     cat("  ", neg_log_col_name, "\n")
-    
+
     # Store column names for later use
     contrast_cols_info <- list(
       logfc = logfc_contrast_col[1],
@@ -236,6 +240,63 @@ tryCatch({
     )
   } else {
     contrast_cols_info <- list(logfc = NA, p = NA, se = NA)
+  }
+
+  # Detect interaction columns (when the model includes an interaction term).
+  # NEBULA encodes interactions as a single column whose name contains all
+  # participating atoms after the same lowercase + alnum->underscore
+  # normalization applied above.
+  interaction_cols_info <- list(logfc = NA, p = NA, se = NA)
+  if(has_interaction && length(interaction_vars) >= 2) {
+    atom_patterns <- vapply(interaction_vars, function(v) {
+      vc <- tolower(v)
+      vc <- gsub("[^[:alnum:]]+", "_", vc)
+      gsub("^_|_$", "", vc)
+    }, character(1))
+
+    candidate_logfc <- grep("^logfc_", colnames(results), value = TRUE)
+    # Keep only columns containing every atom pattern.
+    for(a in atom_patterns) {
+      candidate_logfc <- grep(a, candidate_logfc, value = TRUE)
+    }
+    # Drop main-effect columns: an interaction column has at least two
+    # atom-occurrences separated by non-atom characters; we approximate this by
+    # requiring the column name to be strictly longer than a pure main-effect
+    # column for any single atom (otherwise the longest-atom column would match).
+    if(length(candidate_logfc) > 0) {
+      # Score by number of distinct atom matches; interaction = all atoms present
+      atom_hits <- vapply(candidate_logfc, function(col) {
+        sum(vapply(atom_patterns, function(a) grepl(a, col), logical(1)))
+      }, integer(1))
+      candidate_logfc <- candidate_logfc[atom_hits == length(atom_patterns)]
+    }
+
+    if(length(candidate_logfc) >= 1) {
+      interaction_logfc_col <- candidate_logfc[1]
+      interaction_p_col  <- sub("^logfc_", "p_",  interaction_logfc_col)
+      interaction_se_col <- sub("^logfc_", "se_", interaction_logfc_col)
+
+      cat("\nIdentified interaction columns:\n")
+      cat("  LogFC:", interaction_logfc_col, "\n")
+      if(interaction_p_col %in% colnames(results))  cat("  P-value:", interaction_p_col, "\n")
+      if(interaction_se_col %in% colnames(results)) cat("  SE:", interaction_se_col, "\n")
+
+      abs_int_name <- sub("^logfc", "abs_logfc", interaction_logfc_col)
+      results[[abs_int_name]] <- abs(results[[interaction_logfc_col]])
+      if(interaction_p_col %in% colnames(results)) {
+        neg_int_name <- sub("^p", "neg_log10_p", interaction_p_col)
+        results[[neg_int_name]] <- -log10(pmax(results[[interaction_p_col]], .Machine$double.xmin))
+      }
+
+      interaction_cols_info <- list(
+        logfc = interaction_logfc_col,
+        p     = if(interaction_p_col  %in% colnames(results)) interaction_p_col  else NA,
+        se    = if(interaction_se_col %in% colnames(results)) interaction_se_col else NA
+      )
+    } else {
+      cat("\nWARNING: no NEBULA column matched all interaction atoms (",
+          paste(atom_patterns, collapse = ", "), "). The interaction term may not have been estimable.\n", sep = "")
+    }
   }
   
   # Remove gene_id if it exists (redundant with gene column)
@@ -299,6 +360,7 @@ summary_lines <- c(
   paste("Comparison:", comparison),
   paste("Contrast Level:", contrast_level),
   paste("Reference Level:", reference_level),
+  paste("Interaction:", ifelse(has_interaction, interaction_term, "None")),
   paste("Genes Tested:", nrow(results)),
   paste("Model:", model),
   paste("Method:", method),
