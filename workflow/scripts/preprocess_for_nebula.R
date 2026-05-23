@@ -135,6 +135,13 @@ for(i in seq_along(group_counts)) {
   cat("    ", names(group_counts)[i], ":", group_counts[i], "cells\n")
 }
 
+# Check individuals by group
+cat("  Individuals per group:\n")
+individuals_per_group <- tapply(metadata[[id_column]], metadata$comparison_group, function(x) length(unique(x[!is.na(x)])))
+for(i in seq_along(individuals_per_group)) {
+  cat("    ", names(individuals_per_group)[i], ":", individuals_per_group[i], "individuals\n")
+}
+
 if(any(group_counts < 10)) {
   stop("Not enough cells in one or both groups (minimum 10 required)")
 }
@@ -213,7 +220,7 @@ if(use_custom_genes) {
   if(min_cells > 0 || min_expression > 0) {
     cat("  Applying expression filters to custom genes...\n")
     # Subset matrix to custom genes first
-    count_matrix_custom <- count_matrix[which(rownames(count_matrix) %in% genes_in_matrix), ]
+    count_matrix_custom <- count_matrix[which(rownames(count_matrix) %in% genes_in_matrix), , drop = FALSE]
     
     # Apply filtering
     gene_counts <- rowSums(count_matrix_custom > min_expression)
@@ -263,6 +270,25 @@ for(cov in available_covariates) {
 }
 available_covariates <- filtered_covariates
 
+# Compute covariate summaries per group
+cat("  Computing covariate summaries...\n")
+covariate_summaries <- list()
+for(cov in available_covariates) {
+  cov_data <- metadata[[cov]]
+  
+  if(is.numeric(cov_data)) {
+    # Numeric covariate: compute mean, sd, median per group
+    summary_stats <- tapply(cov_data, metadata$comparison_group, function(x) {
+      c(Mean = mean(x, na.rm=TRUE), SD = sd(x, na.rm=TRUE), Median = median(x, na.rm=TRUE))
+    })
+    covariate_summaries[[cov]] <- summary_stats
+  } else {
+    # Categorical covariate: compute counts per group
+    summary_counts <- table(metadata[[cov]], metadata$comparison_group, useNA = "ifany")
+    covariate_summaries[[cov]] <- summary_counts
+  }
+}
+
 # Create formula
 if(length(available_covariates) > 0) {
   formula_str <- as.formula(paste("~ comparison_group +", paste(available_covariates, collapse = " + ")))
@@ -310,7 +336,7 @@ if(total_batches > 1) {
 
       print(head(rownames(count_matrix)))
 
-      count_matrix_batch <- count_matrix[which(rownames(count_matrix) %in% batch_genes), ]
+      count_matrix_batch <- count_matrix[which(rownames(count_matrix) %in% batch_genes), , drop = FALSE]
       cat("Dims for batch matrix:", nrow(count_matrix_batch), ncol(count_matrix_batch), "\n")
       
       # Create batch-specific data object
@@ -385,7 +411,7 @@ if(total_batches > 1) {
 } else {
   # Single batch mode - save all genes in one file
   batch_data <- list(
-    count_matrix = count_matrix[which(colnames(count_matrix) %in% genes_to_test), ],
+    count_matrix = count_matrix[which(rownames(count_matrix) %in% genes_to_test), , drop = FALSE],
     metadata = metadata,
     design_matrix = design_matrix,
     batch_number = 1,
@@ -436,7 +462,9 @@ master_info <- list(
     preprocessing_duration = difftime(Sys.time(), start_time, units = "secs")
   ),
   batch_info = batch_info_summary,
-  group_counts = as.list(group_counts)
+  group_counts = as.list(group_counts),
+  individuals_per_group = as.list(individuals_per_group),
+  covariate_summaries = covariate_summaries
 )
 
 # Save master info file (this will be the main preprocessed_data file when batches > 1)
@@ -467,6 +495,10 @@ summary_lines <- c(
   "Cell counts by group:",
   paste("  ", names(group_counts)[1], ":", group_counts[1]),
   paste("  ", names(group_counts)[2], ":", group_counts[2]),
+  "",
+  "Individual counts by group:",
+  paste("  ", names(individuals_per_group)[1], ":", individuals_per_group[1]),
+  paste("  ", names(individuals_per_group)[2], ":", individuals_per_group[2]),
   "",
   "Gene selection:",
   ifelse(use_custom_genes,
@@ -516,7 +548,35 @@ summary_lines <- c(summary_lines,
   paste("  Formula:", deparse(formula_str)),
   paste("  Covariates:", ifelse(length(available_covariates) > 0,
     paste(available_covariates, collapse = ", "),
-    "None")),
+    "None"))
+)
+
+if(length(available_covariates) > 0) {
+  summary_lines <- c(summary_lines, "  Covariate summaries by group:")
+  for(cov in available_covariates) {
+    summary_lines <- c(summary_lines, paste("    -", cov, ":"))
+    if(is.numeric(metadata[[cov]])) {
+      stats <- covariate_summaries[[cov]]
+      for(grp in names(stats)) {
+        if(!is.null(stats[[grp]])) {
+          summary_lines <- c(summary_lines, 
+            paste0("      ", grp, " -> Mean: ", round(stats[[grp]]["Mean"], 3),
+                   ", SD: ", round(stats[[grp]]["SD"], 3),
+                   ", Median: ", round(stats[[grp]]["Median"], 3)))
+        }
+      }
+    } else {
+      counts <- covariate_summaries[[cov]]
+      for(grp in colnames(counts)) {
+        grp_counts <- counts[, grp]
+        summary_lines <- c(summary_lines, paste0("      ", grp, " -> ",
+          paste(names(grp_counts), grp_counts, sep = ": ", collapse = ", ")))
+      }
+    }
+  }
+}
+
+summary_lines <- c(summary_lines,
   paste("  Include offset:", include_offset),
   ifelse(include_offset, paste("  Offset column:", offset_column), ""),
   "",
