@@ -84,3 +84,17 @@ nebula_params:
 # Set stratify_by to null to run only the unstratified analysis.
 stratify_by: "Gender"        # e.g. "Sex"
 stratify_levels: ["Female", "Male"]    # e.g. ["Female", "Male"] — required when stratify_by is set
+
+# Interaction terms (optional)
+# Each list entry triggers a separate pipeline run with that single interaction
+# term added to the additive base model. Use ':' to specify the interaction;
+# multi-way is allowed (e.g., "comparison_group:Gender:APOE"). For each atom in
+# the interaction, all main effects and lower-order interactions are added
+# automatically (principle of marginality). Use the literal token
+# "comparison_group" to refer to the target_variable contrast.
+# Set to null or [] to disable.
+# NOTE: cannot be combined with stratify_by in the same run.
+interactions: null
+  # - "comparison_group:Gender"
+  # - "comparison_group:Gender:APOE"
+  # - "Gender:AOD"

@@ -42,6 +42,22 @@ if STRATIFY_BY:
 else:
     STRATA = ["all"]
 
+# Interaction terms (optional). Each list entry triggers its own pipeline run
+# with one interaction added to the base additive model. Mutually exclusive
+# with stratified analysis (the interpretation would be confusing).
+INTERACTIONS = config.get("interactions", None) or []
+if INTERACTIONS and STRATIFY_BY:
+    raise ValueError(
+        "'interactions' and 'stratify_by' cannot both be set in the same run — "
+        "an interaction term cannot be estimated on a stratum where the "
+        "interacting variable is constant. Run them as separate pipeline configs."
+    )
+# "none" is the sentinel meaning "no interaction added" (additive baseline).
+# When interactions are configured, only those interaction models are run — the
+# main-effect coefficient is still reported within each interaction model, so
+# users do not lose the additive contrast result.
+INTERACTIONS_RUN = list(INTERACTIONS) if INTERACTIONS else ["none"]
+
 # Generate batch numbers for gene splitting
 GENE_BATCHES = list(range(1, GENE_SPLIT_FACTOR + 1)) if GENE_SPLIT_FACTOR > 1 else [1]
 
@@ -88,7 +104,14 @@ def generate_comparisons():
 # Helper function to sanitize names for file paths
 def sanitize_for_path(name):
     """Remove whitespace and other problematic characters from names for file paths"""
-    return name.replace(" ", "").replace("-", "").replace("(", "").replace(")", "").replace("/", "")
+    return (
+        name.replace(" ", "")
+            .replace("-", "")
+            .replace("(", "")
+            .replace(")", "")
+            .replace("/", "")
+            .replace(":", "_")
+    )
 
 # Helper function to create sanitized comparison names for file paths
 def get_sanitized_comparison(comparison):
@@ -120,6 +143,10 @@ COMPARISONS = generate_comparisons()
 SANITIZED_COMPARISONS = [get_sanitized_comparison(comp) for comp in COMPARISONS]
 COMPARISON_MAP = dict(zip(SANITIZED_COMPARISONS, COMPARISONS))
 
+# Sanitize interaction labels for file paths. "none" maps to "" (no interaction).
+SANITIZED_INTERACTIONS = [sanitize_for_path(i) for i in INTERACTIONS_RUN]
+INTERACTION_MAP = dict(zip(SANITIZED_INTERACTIONS, INTERACTIONS_RUN))
+
 # Print configuration summary
 print(f"")
 print(f"")
@@ -145,15 +172,21 @@ print(f"=== Stratified Analysis ===")
 print(f"Stratify by: {STRATIFY_BY if STRATIFY_BY else 'None (unstratified only)'}")
 print(f"Strata: {', '.join(STRATA)}")
 print(f"")
+print(f"=== Interactions ===")
+print(f"Interactions: {', '.join(INTERACTIONS) if INTERACTIONS else 'None (additive model only)'}")
+print(f"")
 print(f"=== Output Structure ===")
 print(f"Results directory: {OUTPUT_DIR}/final_results/")
-print(f"Files per stratum/comparison/cell type:")
+print(f"Files per stratum/interaction/comparison/cell type:")
 print(f"  - *_final_de_results.csv (complete results with adjusted p-values)")
-print(f"  - *_significant_genes.txt (list of significant genes)")
+print(f"  - *_significant_genes.txt (significant genes for the main contrast)")
+print(f"  - *_significant_genes_interaction.txt (significant genes for the interaction; empty when not applicable)")
 print(f"")
 n_strata = len(STRATA)
-print(f"Total analyses: {n_strata} strata × {len(COMPARISONS)} comparisons × {len(CELL_TYPES)} cell types × {len(GENE_BATCHES)} batches = {n_strata * len(COMPARISONS) * len(CELL_TYPES) * len(GENE_BATCHES)}")
-print(f"Total output files: {n_strata * len(COMPARISONS) * len(CELL_TYPES) * 2} (results + gene lists)")
+n_interactions = len(INTERACTIONS_RUN)
+total = n_strata * n_interactions * len(COMPARISONS) * len(CELL_TYPES) * len(GENE_BATCHES)
+print(f"Total analyses: {n_strata} strata × {n_interactions} interaction(s) × {len(COMPARISONS)} comparisons × {len(CELL_TYPES)} cell types × {len(GENE_BATCHES)} batches = {total}")
+print(f"Total output files: {n_strata * n_interactions * len(COMPARISONS) * len(CELL_TYPES) * 3} (results + 2 gene lists)")
 print(f"=========================================")
 print(f"")
 print(f"")
@@ -163,17 +196,28 @@ rule all:
     input:
         # Final combined results with adjusted p-values
         final_results=expand(
-            "{output_dir}/final_results/{stratum}/{comparison}/{cell_type}_final_de_results.csv",
+            "{output_dir}/final_results/{stratum}/{interaction}/{comparison}/{cell_type}_final_de_results.csv",
             output_dir=OUTPUT_DIR,
             stratum=STRATA,
+            interaction=SANITIZED_INTERACTIONS,
             comparison=SANITIZED_COMPARISONS,
             cell_type=CELL_TYPES
         ),
-        # Significant genes lists
+        # Significant genes lists (main contrast)
         sig_genes=expand(
-            "{output_dir}/final_results/{stratum}/{comparison}/{cell_type}_significant_genes.txt",
+            "{output_dir}/final_results/{stratum}/{interaction}/{comparison}/{cell_type}_significant_genes.txt",
             output_dir=OUTPUT_DIR,
             stratum=STRATA,
+            interaction=SANITIZED_INTERACTIONS,
+            comparison=SANITIZED_COMPARISONS,
+            cell_type=CELL_TYPES
+        ),
+        # Significant genes lists (interaction term; empty when not applicable)
+        sig_genes_interaction=expand(
+            "{output_dir}/final_results/{stratum}/{interaction}/{comparison}/{cell_type}_significant_genes_interaction.txt",
+            output_dir=OUTPUT_DIR,
+            stratum=STRATA,
+            interaction=SANITIZED_INTERACTIONS,
             comparison=SANITIZED_COMPARISONS,
             cell_type=CELL_TYPES
         )
@@ -198,10 +242,10 @@ rule preprocess_for_nebula:
         **({"nebula_flag": f"{OUTPUT_DIR}/setup/nebula_installed.flag"} if INSTALL_NEBULA else {})
     output:
         # Master info file (always created)
-        preprocessed_data = f"{OUTPUT_DIR}/preprocessed/{{stratum}}/{{comparison}}/{{cell_type}}_preprocessed.qs",
-        preprocessing_summary = f"{OUTPUT_DIR}/preprocessed/{{stratum}}/{{comparison}}/{{cell_type}}_preprocessing_summary.txt",
+        preprocessed_data = f"{OUTPUT_DIR}/preprocessed/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_preprocessed.qs",
+        preprocessing_summary = f"{OUTPUT_DIR}/preprocessed/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_preprocessing_summary.txt",
         # Batch-specific files (created when GENE_SPLIT_FACTOR > 1)
-        batch_files = [f"{OUTPUT_DIR}/preprocessed/{{stratum}}/{{comparison}}/{{cell_type}}_preprocessed_batch_{i}.qs"
+        batch_files = [f"{OUTPUT_DIR}/preprocessed/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_preprocessed_batch_{i}.qs"
                       for i in range(1, GENE_SPLIT_FACTOR + 1)] if GENE_SPLIT_FACTOR > 1 else []
     params:
         id_column = ID_COLUMN,
@@ -217,15 +261,16 @@ rule preprocess_for_nebula:
         min_cells = config["nebula_params"]["min_cells"],
         min_expression = config["nebula_params"]["min_expression"],
         strat_variable = STRATIFY_BY if STRATIFY_BY else "",
-        strat_level = lambda wildcards: wildcards.stratum
+        strat_level = lambda wildcards: wildcards.stratum,
+        interaction = lambda wildcards: INTERACTION_MAP[wildcards.interaction] if INTERACTION_MAP[wildcards.interaction] != "none" else ""
     resources:
         mem_mb = 30000,
         time = "01:00:00"
     log:
-        stdout = "logs/preprocessing/{stratum}/{comparison}/{cell_type}_preprocessing.out",
-        stderr = "logs/preprocessing/{stratum}/{comparison}/{cell_type}_preprocessing.err"
+        stdout = "logs/preprocessing/{stratum}/{interaction}/{comparison}/{cell_type}_preprocessing.out",
+        stderr = "logs/preprocessing/{stratum}/{interaction}/{comparison}/{cell_type}_preprocessing.err"
     benchmark:
-        "benchmarks/preprocessing/{stratum}/{comparison}/{cell_type}_preprocessing.txt"
+        "benchmarks/preprocessing/{stratum}/{interaction}/{comparison}/{cell_type}_preprocessing.txt"
     conda:
         config["conda_env"]
     script:
@@ -235,13 +280,13 @@ rule preprocess_for_nebula:
 rule run_nebula_de_batch:
     input:
         preprocessed_data = lambda wildcards: (
-            f"{OUTPUT_DIR}/preprocessed/{wildcards.stratum}/{wildcards.comparison}/{wildcards.cell_type}_preprocessed_batch_{wildcards.batch}.qs"
+            f"{OUTPUT_DIR}/preprocessed/{wildcards.stratum}/{wildcards.interaction}/{wildcards.comparison}/{wildcards.cell_type}_preprocessed_batch_{wildcards.batch}.qs"
             if GENE_SPLIT_FACTOR > 1
-            else f"{OUTPUT_DIR}/preprocessed/{wildcards.stratum}/{wildcards.comparison}/{wildcards.cell_type}_preprocessed.qs"
+            else f"{OUTPUT_DIR}/preprocessed/{wildcards.stratum}/{wildcards.interaction}/{wildcards.comparison}/{wildcards.cell_type}_preprocessed.qs"
         )
     output:
-        results = f"{OUTPUT_DIR}/diff_exp/{{stratum}}/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_results.csv",
-        summary = f"{OUTPUT_DIR}/diff_exp/{{stratum}}/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_summary.txt"
+        results = f"{OUTPUT_DIR}/diff_exp/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_results.csv",
+        summary = f"{OUTPUT_DIR}/diff_exp/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_summary.txt"
     params:
         model = MODEL,
         method = METHOD,
@@ -254,37 +299,40 @@ rule run_nebula_de_batch:
         mem_mb = 15000,
         time = "02:00:00"
     log:
-        stdout = "logs/{stratum}/{comparison}/{cell_type}/batch_{batch}_nebula.out",
-        stderr = "logs/{stratum}/{comparison}/{cell_type}/batch_{batch}_nebula.err"
+        stdout = "logs/{stratum}/{interaction}/{comparison}/{cell_type}/batch_{batch}_nebula.out",
+        stderr = "logs/{stratum}/{interaction}/{comparison}/{cell_type}/batch_{batch}_nebula.err"
     benchmark:
-        "benchmarks/{stratum}/{comparison}/{cell_type}/batch_{batch}_nebula.txt"
+        "benchmarks/{stratum}/{interaction}/{comparison}/{cell_type}/batch_{batch}_nebula.txt"
     conda:
         config["conda_env"]
     script:
         "scripts/run_nebula_de_batch.R"
 
-# Rule: Combine results from all gene batches for each cell type/comparison/stratum
+# Rule: Combine results from all gene batches for each cell type/comparison/stratum/interaction
 rule combine_gene_batches:
     input:
         batch_results = lambda wildcards: expand(
-            f"{OUTPUT_DIR}/diff_exp/{{stratum}}/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_results.csv",
+            f"{OUTPUT_DIR}/diff_exp/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_nebula_batch_{{batch}}_results.csv",
             stratum=[wildcards.stratum],
+            interaction=[wildcards.interaction],
             comparison=[wildcards.comparison],
             cell_type=[wildcards.cell_type],
             batch=GENE_BATCHES
         )
     output:
-        combined_results = f"{OUTPUT_DIR}/final_results/{{stratum}}/{{comparison}}/{{cell_type}}_final_de_results.csv",
-        significant_genes = f"{OUTPUT_DIR}/final_results/{{stratum}}/{{comparison}}/{{cell_type}}_significant_genes.txt"
+        combined_results = f"{OUTPUT_DIR}/final_results/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_final_de_results.csv",
+        significant_genes = f"{OUTPUT_DIR}/final_results/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_significant_genes.txt",
+        significant_genes_interaction = f"{OUTPUT_DIR}/final_results/{{stratum}}/{{interaction}}/{{comparison}}/{{cell_type}}_significant_genes_interaction.txt"
     params:
         cell_type = lambda wildcards: wildcards.cell_type,
         comparison = lambda wildcards: wildcards.comparison,
         total_batches = GENE_SPLIT_FACTOR,
         custom_gene_list = CUSTOM_GENE_LIST if CUSTOM_GENE_LIST else "",
-        adjust_method = ADJ_METHOD
+        adjust_method = ADJ_METHOD,
+        interaction = lambda wildcards: INTERACTION_MAP[wildcards.interaction] if INTERACTION_MAP[wildcards.interaction] != "none" else ""
     log:
-        stdout = "logs/{stratum}/{comparison}/{cell_type}_combine_batches.out",
-        stderr = "logs/{stratum}/{comparison}/{cell_type}_combine_batches.err"
+        stdout = "logs/{stratum}/{interaction}/{comparison}/{cell_type}_combine_batches.out",
+        stderr = "logs/{stratum}/{interaction}/{comparison}/{cell_type}_combine_batches.err"
     conda:
         config["conda_env"]
     script:

@@ -32,16 +32,19 @@ min_cells <- snakemake@params$min_cells
 min_expression <- snakemake@params$min_expression
 strat_variable <- snakemake@params$strat_variable
 strat_level    <- snakemake@params$strat_level
+interaction    <- snakemake@params$interaction
 
 # Handle optional parameters
 has_baseline <- !is.null(baseline_level) && baseline_level != ""
 use_custom_genes <- !is.null(custom_gene_list) && custom_gene_list != ""
+has_interaction <- !is.null(interaction) && interaction != "" && interaction != "none"
 
 cat("=== NEBULA Data Preprocessing ===\n")
 cat("Cell type:", cell_type, "\n")
 cat("Comparison:", comparison, "\n")
 cat("Target variable:", target_variable, "\n")
 cat("Stratum:", ifelse(strat_level == "all", "all (unstratified)", paste(strat_variable, "==", strat_level)), "\n")
+cat("Interaction:", ifelse(has_interaction, interaction, "None (additive model)"), "\n")
 cat("Total batches planned:", total_batches, "\n")
 cat("Include offset:", include_offset, "\n")
 cat("Custom gene list:", ifelse(use_custom_genes, custom_gene_list, "None"), "\n")
@@ -263,8 +266,59 @@ for(cov in available_covariates) {
 }
 available_covariates <- filtered_covariates
 
+# Parse interaction term (if any) into atomic variables and validate.
+# The literal token "comparison_group" (or the user's target_variable name)
+# is normalized to the formula-side "comparison_group" symbol.
+interaction_vars <- character(0)
+if(has_interaction) {
+  raw_atoms <- strsplit(interaction, ":", fixed = TRUE)[[1]]
+  raw_atoms <- trimws(raw_atoms)
+  raw_atoms <- raw_atoms[raw_atoms != ""]
+  if(length(raw_atoms) < 2) {
+    stop(paste0("Interaction term must include at least two variables joined by ':'. Got: '", interaction, "'"))
+  }
+  interaction_vars <- vapply(raw_atoms, function(v) {
+    if(v == "comparison_group" || v == target_variable) "comparison_group" else v
+  }, character(1))
+  if(any(duplicated(interaction_vars))) {
+    stop(paste0("Interaction term contains duplicated variables: '", interaction, "'"))
+  }
+
+  # Each non-contrast atom must exist in metadata, vary in this subset, and be
+  # present as a main effect (append to covariates if missing — marginality).
+  for(v in setdiff(interaction_vars, "comparison_group")) {
+    if(!(v %in% colnames(metadata))) {
+      stop(paste0("Interaction variable '", v, "' not found in metadata"))
+    }
+    uvals <- unique(metadata[[v]])
+    uvals <- uvals[!is.na(uvals)]
+    if(length(uvals) < 2) {
+      stop(paste0("Interaction variable '", v, "' is constant in this data subset (stratum/comparison filter) — interaction cannot be estimated"))
+    }
+    if(!(v %in% available_covariates)) {
+      available_covariates <- c(available_covariates, v)
+      cat("  Adding interaction variable to covariates for marginality:", v, "\n")
+    }
+  }
+  cat("  Interaction variables (normalized):", paste(interaction_vars, collapse = ", "), "\n")
+}
+
 # Create formula
-if(length(available_covariates) > 0) {
+if(has_interaction) {
+  # Expand interaction atoms with '*' so all main effects and lower-order
+  # interactions are included (principle of marginality). Remaining covariates
+  # stay as additive terms.
+  non_interaction_covs <- setdiff(available_covariates, interaction_vars)
+  interaction_chunk <- paste(interaction_vars, collapse = " * ")
+  if("comparison_group" %in% interaction_vars) {
+    rhs_terms <- c(interaction_chunk, non_interaction_covs)
+  } else {
+    # Interaction doesn't involve the contrast — always keep comparison_group as
+    # the primary main effect.
+    rhs_terms <- c("comparison_group", interaction_chunk, non_interaction_covs)
+  }
+  formula_str <- as.formula(paste("~", paste(rhs_terms, collapse = " + ")))
+} else if(length(available_covariates) > 0) {
   formula_str <- as.formula(paste("~ comparison_group +", paste(available_covariates, collapse = " + ")))
 } else {
   formula_str <- as.formula("~ comparison_group")
@@ -272,7 +326,7 @@ if(length(available_covariates) > 0) {
 cat("  Model formula:", paste(deparse(formula_str), collapse = " "), "\n")
 
 # Create predictor matrix
-pred_data <- metadata[, c("comparison_group", available_covariates), drop = FALSE]
+pred_data <- metadata[, unique(c("comparison_group", available_covariates)), drop = FALSE]
 design_matrix <- model.matrix(formula_str, data = pred_data)
 cat("  Design matrix dimensions:", nrow(design_matrix), "x", ncol(design_matrix), "\n")
 cat("  Design matrix columns:", paste(colnames(design_matrix), collapse = ", "), "\n")
@@ -319,22 +373,24 @@ if(total_batches > 1) {
         count_matrix = count_matrix_batch,
         metadata = metadata,
         design_matrix = design_matrix,
-        
+
         # Batch information
         batch_number = batch_num,
         batch_genes = batch_genes,
         total_batches = total_batches,
-        
+
         # Parameters for NEBULA
         id_column = id_column,
         offset_values = offset_values,
         comparison_group_levels = levels(metadata$comparison_group),
         contrast_level = contrast_level,
         reference_level = reference_level,
-        
+
         # Model settings
         formula = formula_str,
-        covariates = available_covariates
+        covariates = available_covariates,
+        interaction_term = ifelse(has_interaction, interaction, ""),
+        interaction_vars = interaction_vars
       )
       
       # Save batch-specific file
@@ -366,7 +422,9 @@ if(total_batches > 1) {
         contrast_level = contrast_level,
         reference_level = reference_level,
         formula = formula_str,
-        covariates = available_covariates
+        covariates = available_covariates,
+        interaction_term = ifelse(has_interaction, interaction, ""),
+        interaction_vars = interaction_vars
       )
       
       batch_file <- paste0(base_path, "_batch_", batch_num, ".qs")
@@ -397,7 +455,9 @@ if(total_batches > 1) {
     contrast_level = contrast_level,
     reference_level = reference_level,
     formula = formula_str,
-    covariates = available_covariates
+    covariates = available_covariates,
+    interaction_term = ifelse(has_interaction, interaction, ""),
+    interaction_vars = interaction_vars
   )
   
   # For single batch, use the original filename
@@ -517,6 +577,7 @@ summary_lines <- c(summary_lines,
   paste("  Covariates:", ifelse(length(available_covariates) > 0,
     paste(available_covariates, collapse = ", "),
     "None")),
+  paste("  Interaction:", ifelse(has_interaction, interaction, "None")),
   paste("  Include offset:", include_offset),
   ifelse(include_offset, paste("  Offset column:", offset_column), ""),
   "",
