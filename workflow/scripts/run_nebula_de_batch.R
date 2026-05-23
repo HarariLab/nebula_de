@@ -130,14 +130,19 @@ tryCatch({
   # Extract and process results
   results <- re$summary
 
-  # NEBULA's summary contains both an integer 'gene' column (row index) and a
-  # 'gene_id' column with the actual gene names. Drop the index and promote
-  # gene_id to be the canonical gene column.
+  # NEBULA's summary may take one of two shapes:
+  #   (a) both 'gene_id' (character names) and 'gene' (integer index)
+  #   (b) only 'gene' (integer index, no names column)
+  # Normalize either to a single 'gene' column holding actual gene names.
   if("gene_id" %in% colnames(results)) {
     if("gene" %in% colnames(results)) {
       results$gene <- NULL
     }
     colnames(results)[colnames(results) == "gene_id"] <- "gene"
+  } else if("gene" %in% colnames(results) && !is.character(results$gene)) {
+    # Only an integer index — map it back to batch_genes (rows passed to NEBULA
+    # are in the same order as batch_genes; verified upstream in preprocess).
+    results$gene <- batch_genes[as.integer(results$gene)]
   }
 
   # Get original column names
