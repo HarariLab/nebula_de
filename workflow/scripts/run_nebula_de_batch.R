@@ -344,20 +344,21 @@ tryCatch({
   
 }, error = function(e) {
   cat("Error in NEBULA analysis:", conditionMessage(e), "\n")
-  
-  # Create results with NA values for all genes
+
+  # Build a fallback results frame with NA values for all genes and assign
+  # back to the outer scope so the downstream write.csv can see it.
   level_clean <- make.names(contrast_level)
-  
-  results <- data.frame(
+
+  fallback <- data.frame(
     gene = batch_genes,
     stringsAsFactors = FALSE
   )
-  
-  results[[paste0("p_comparison_group_", level_clean)]] <- NA_real_
-  results[[paste0("log2FC_comparison_group_", level_clean)]] <- NA_real_
-  results[[paste0("abs_log2FC_comparison_group_", level_clean)]] <- NA_real_
-  results[[paste0("neg_log10_p_comparison_group_", level_clean)]] <- NA_real_
-  
+  fallback[[paste0("p_comparison_group_", level_clean)]] <- NA_real_
+  fallback[[paste0("log2FC_comparison_group_", level_clean)]] <- NA_real_
+  fallback[[paste0("abs_log2FC_comparison_group_", level_clean)]] <- NA_real_
+  fallback[[paste0("neg_log10_p_comparison_group_", level_clean)]] <- NA_real_
+
+  results <<- fallback
   cat("Created results with NA values due to error\n")
 })
 
