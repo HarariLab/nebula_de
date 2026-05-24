@@ -74,13 +74,23 @@ Each profile (`profiles/local/config.yaml` and `profiles/slurm/config.yaml`)
 sets the executor, conda usage, parallelism, and per-rule resources. Edit the
 profile file to adjust cores, memory, runtime, or the SLURM account.
 
+### Gene filtering
+
+Two filters are applied before fitting the model:
+
+1. **Pre-NEBULA filter** (configurable via `nebula_params.min_cells` and `nebula_params.min_expression`): a gene is kept if at least `min_cells` cells have raw count `> min_expression`. With the template defaults (`min_cells: 10`, `min_expression: 0.1`) this is effectively "≥ 10 cells with at least 1 read."
+2. **NEBULA-internal filter** (hardcoded defaults `mincp = 5`, `cpc = 0.005`): a gene must additionally have ≥ 5 cells with a non-zero count **and** a mean count per cell > 0.005. The mean threshold scales with the number of cells, so for large cell-type matrices this is the stricter cutoff.
+
+Genes that pass (1) but fail (2) appear in the NEBULA log as `Remove N genes having low expression.` — they're dropped silently from the results.
+
 ## Outputs
 
 The results will be saved in the specified `output_dir` under the path
-`final_results/{stratum}/{interaction}/{comparison}/`. `{stratum}` is `all` for
-the unstratified run (plus one directory per stratum if `stratify_by` is set);
-`{interaction}` is `none` when no interaction is configured (plus one directory
-per configured interaction otherwise).
+`final_results/{stratum}/{comparison}/` (or `final_results/{stratum}/{interaction}/{comparison}/`
+when `interactions` is configured). `{stratum}` is `all` for the unstratified run,
+plus one directory per stratum if `stratify_by` is set. When `interactions` is set,
+one directory per configured interaction is created; when unset, the interaction
+segment is omitted from the path entirely.
 
 For each cell type, comparison, stratum and interaction, three files are written:
 
