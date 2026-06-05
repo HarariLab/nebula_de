@@ -351,6 +351,32 @@ if(has_interaction) {
 }
 cat("  Model formula:", paste(deparse(formula_str), collapse = " "), "\n")
 
+# Drop cells with NA in any model variable BEFORE building the design matrix.
+# model.matrix() silently na.omit()s these rows, which would otherwise leave the
+# design matrix with fewer rows than the count matrix has columns and make NEBULA
+# abort with a dimension-mismatch error. We apply the same drop to metadata AND
+# count_matrix so they stay row-aligned, and re-derive the offset afterwards.
+model_vars <- unique(c("comparison_group", available_covariates, id_column,
+                       if(include_offset) offset_column))
+complete_mask <- stats::complete.cases(metadata[, model_vars, drop = FALSE])
+n_dropped <- sum(!complete_mask)
+if(n_dropped > 0) {
+  cat("  Dropping", n_dropped, "cells with NA in model variables (",
+      paste(model_vars, collapse = ", "), ")\n")
+  metadata <- metadata[complete_mask, , drop = FALSE]
+  count_matrix <- count_matrix[, complete_mask, drop = FALSE]
+  metadata$comparison_group <- droplevels(metadata$comparison_group)
+
+  # Re-check group sizes after dropping — a covariate's NAs could empty a group.
+  group_counts <- table(metadata$comparison_group)
+  if(any(group_counts < 10)) {
+    stop("Not enough cells in one or both groups after dropping NA-covariate cells (minimum 10 required)")
+  }
+  cat("  Cells remaining after NA drop:", nrow(metadata), "\n")
+} else {
+  cat("  No cells dropped (no NA in model variables)\n")
+}
+
 # Create predictor matrix
 pred_data <- metadata[, unique(c("comparison_group", available_covariates)), drop = FALSE]
 design_matrix <- model.matrix(formula_str, data = pred_data)
