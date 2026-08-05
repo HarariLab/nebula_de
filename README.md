@@ -51,7 +51,7 @@ bash setup_environment.sh
   - `covariates`: (Optional) List of covariates to include in the model. Should match the column names in the Seurat object metadata.
   - `id_column`: Column in the metadata for individual IDs (used as random effect in NEBULA)
   - `nebula_params`: Parameters for NEBULA (e.g., `min_cells`, `min_expression`, `fdr_threshold`)
-  - `stratify_by` / `stratify_levels`: (Optional) Run the DE analysis separately within each level of a metadata variable, in addition to the unstratified `all` run.
+  - `stratify_by` / `stratify_levels`: (Optional) Run the DE analysis separately within each level of a metadata variable, in addition to the unstratified run. Cells are subset to `stratify_by == level` **before** the comparison is applied, so each stratum tests the `target_variable` contrast within that subgroup only. `stratify_levels` must match the metadata values exactly; see [Outputs](#outputs) for how they map onto directory names.
   - `interactions`: (Optional) List of interaction terms to add to the model — one per pipeline run. Each entry is a single interaction such as `"comparison_group:Gender"` or `"comparison_group:Gender:APOE"`. Use the literal token `comparison_group` to refer to the target-variable contrast. For each interaction, all main effects and lower-order interactions among the participating variables are added automatically (principle of marginality). **Cannot be combined with `stratify_by`** — set one or the other.
 
 4. Run the pipeline with Snakemake:
@@ -87,10 +87,22 @@ Genes that pass (1) but fail (2) appear in the NEBULA log as `Remove N genes hav
 
 The results will be saved in the specified `output_dir` under the path
 `final_results/{stratum}/{comparison}/` (or `final_results/{stratum}/{interaction}/{comparison}/`
-when `interactions` is configured). `{stratum}` is `all` for the unstratified run,
-plus one directory per stratum if `stratify_by` is set. When `interactions` is set,
-one directory per configured interaction is created; when unset, the interaction
-segment is omitted from the path entirely.
+when `interactions` is configured). When `interactions` is set, one directory per
+configured interaction is created; when unset, the interaction segment is omitted
+from the path entirely.
+
+`{stratum}` names both the variable and the level it came from, so results from
+runs with different variables of interest sit side by side instead of overwriting
+each other. The unstratified run is named after the `target_variable` being tested;
+spaces and other path-hostile characters are stripped from the level names:
+
+| Config | Stratum directories |
+| --- | --- |
+| `target_variable: Sex`, `stratify_by: Case_sub_status`, `stratify_levels: ["sporadic", "CT old"]` | `all_Sex/`, `Case_sub_status_sporadic/`, `Case_sub_status_CTold/` |
+| `target_variable: Case_sub_status`, `stratify_by: Sex`, `stratify_levels: ["Female", "Male"]` | `all_Case_sub_status/`, `Sex_Female/`, `Sex_Male/` |
+| `target_variable: Sex`, `stratify_by: null` | `all_Sex/` |
+
+Snakemake prints the full directory → cell-subset mapping at the start of every run.
 
 For each cell type, comparison, stratum and interaction, three files are written:
 

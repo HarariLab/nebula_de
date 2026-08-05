@@ -81,9 +81,17 @@ nebula_params:
 
 # Stratified analysis (optional)
 # When set, the pipeline runs DE separately within each level of this metadata variable.
-# "all" is always included and corresponds to the original unstratified analysis
-# (no cell subsetting, all covariates retained).
-# Set stratify_by to null to run only the unstratified analysis.
+# The unstratified analysis (no cell subsetting, all covariates retained) is always
+# included as well. Set stratify_by to null to run only the unstratified analysis.
+#
+# Levels must match the metadata values exactly; the output directory names are
+# derived from them and are named after the variable they came from, so runs with
+# different variables of interest do not overwrite each other:
+#
+#   stratify_by: "Case_sub_status", stratify_levels: ["sporadic", "CT old"]
+#   with target_variable: "Sex"  ->  all_Sex/                    (all cells pooled)
+#                                    Case_sub_status_sporadic/
+#                                    Case_sub_status_CTold/      (spaces stripped)
 stratify_by: null        # e.g. "Sex"
 #stratify_levels: ["Female", "Male"]    # e.g. ["Female", "Male"] — required when stratify_by is set
 

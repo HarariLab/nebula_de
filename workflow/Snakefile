@@ -1,6 +1,7 @@
 # Snakefile for NEBULA Differential Expression Pipeline
 
 import itertools
+import re
 from pathlib import Path
 
 # Load configuration
@@ -33,10 +34,18 @@ STRATIFY_BY     = config.get("stratify_by", None)
 STRATIFY_LEVELS = config.get("stratify_levels", None)
 
 # "all" always runs (unstratified). Extra strata appended when stratify_by is configured.
+# These are the raw metadata values used to subset cells; the filesystem-safe
+# directory labels derived from them are built further below (STRATUM_LABELS).
 if STRATIFY_BY:
     if not STRATIFY_LEVELS:
         raise ValueError(
             "'stratify_levels' must be specified in config when 'stratify_by' is set."
+        )
+    if "all" in STRATIFY_LEVELS:
+        # "all" is the sentinel the R scripts use to mean "do not subset cells".
+        raise ValueError(
+            "'all' is reserved as the unstratified run and cannot be used as a "
+            f"level in 'stratify_levels'. Rename the '{STRATIFY_BY}' level in the metadata."
         )
     STRATA = ["all"] + list(STRATIFY_LEVELS)
 else:
@@ -154,6 +163,50 @@ COMPARISON_MAP = dict(zip(SANITIZED_COMPARISONS, COMPARISONS))
 SANITIZED_INTERACTIONS = [sanitize_for_path(i) for i in INTERACTIONS_RUN]
 INTERACTION_MAP = dict(zip(SANITIZED_INTERACTIONS, INTERACTIONS_RUN))
 
+# Build filesystem-safe, self-describing directory labels for the strata.
+#
+# Unlike comparisons, stratum levels come straight from the metadata and may
+# contain spaces or other path-hostile characters (e.g. "CT old"), so they are
+# sanitized the same way. The label also names the variable it came from, which
+# keeps runs that differ only in their variable of interest from overwriting
+# each other under a shared generic directory:
+#
+#   stratify_by: Case_sub_status, target_variable: Sex
+#     all           -> all_Sex                     (pooled, unstratified)
+#     "sporadic"    -> Case_sub_status_sporadic
+#     "CT old"      -> Case_sub_status_CTold
+#
+#   stratify_by: Sex, target_variable: Case_sub_status
+#     all           -> all_Case_sub_status
+#     "Female"      -> Sex_Female
+def get_stratum_label(level):
+    """Filesystem-safe directory name for a stratum level."""
+    if level == "all":
+        # Pooled run: name it after the variable being tested, not the stratum.
+        return sanitize_for_path(f"all_{TARGET_VARIABLE}")
+    return sanitize_for_path(f"{STRATIFY_BY}_{level}")
+
+STRATUM_LABELS = [get_stratum_label(s) for s in STRATA]
+if len(set(STRATUM_LABELS)) != len(STRATUM_LABELS):
+    raise ValueError(
+        f"Stratum levels collapse to duplicate directory names after sanitizing: "
+        f"{STRATUM_LABELS}. Rename the conflicting levels in 'stratify_levels'."
+    )
+# Label (directory name) -> original metadata value passed to the R scripts.
+STRATUM_MAP = dict(zip(STRATUM_LABELS, STRATA))
+
+# Pin the wildcards to their known values. Without this Snakemake's default
+# ".+" matches "/" too, so a stratum or comparison containing a separator-like
+# character could be split across the wrong path segments.
+# (A constraint on a wildcard no rule uses is simply ignored, so "interaction"
+# is always listed even when no interactions are configured.)
+wildcard_constraints:
+    stratum = "|".join(re.escape(s) for s in STRATUM_LABELS),
+    comparison = "|".join(re.escape(c) for c in SANITIZED_COMPARISONS),
+    cell_type = "|".join(re.escape(c) for c in CELL_TYPES),
+    interaction = "|".join(re.escape(i) for i in SANITIZED_INTERACTIONS),
+    batch = r"\d+"
+
 # Print configuration summary
 print(f"")
 print(f"")
@@ -177,7 +230,10 @@ print(f"Include offset: {INCLUDE_OFFSET}")
 print(f"")
 print(f"=== Stratified Analysis ===")
 print(f"Stratify by: {STRATIFY_BY if STRATIFY_BY else 'None (unstratified only)'}")
-print(f"Strata: {', '.join(STRATA)}")
+print(f"Strata (output directory <- cells used):")
+for _label, _level in STRATUM_MAP.items():
+    _desc = "all cells (unstratified)" if _level == "all" else f"{STRATIFY_BY} == '{_level}'"
+    print(f"  {_label} <- {_desc}")
 print(f"")
 print(f"=== Interactions ===")
 print(f"Interactions: {', '.join(INTERACTIONS) if INTERACTIONS else 'None (additive model only)'}")
@@ -208,7 +264,7 @@ rule all:
         final_results=expand(
             f"{{output_dir}}/final_results/{{stratum}}{INTERACTION_SEG}/{{comparison}}/{{cell_type}}_final_de_results.csv",
             output_dir=OUTPUT_DIR,
-            stratum=STRATA,
+            stratum=STRATUM_LABELS,
             comparison=SANITIZED_COMPARISONS,
             cell_type=CELL_TYPES,
             **_interaction_kwarg
@@ -217,7 +273,7 @@ rule all:
         sig_genes=expand(
             f"{{output_dir}}/final_results/{{stratum}}{INTERACTION_SEG}/{{comparison}}/{{cell_type}}_significant_genes.txt",
             output_dir=OUTPUT_DIR,
-            stratum=STRATA,
+            stratum=STRATUM_LABELS,
             comparison=SANITIZED_COMPARISONS,
             cell_type=CELL_TYPES,
             **_interaction_kwarg
@@ -226,7 +282,7 @@ rule all:
         sig_genes_interaction=expand(
             f"{{output_dir}}/final_results/{{stratum}}{INTERACTION_SEG}/{{comparison}}/{{cell_type}}_significant_genes_interaction.txt",
             output_dir=OUTPUT_DIR,
-            stratum=STRATA,
+            stratum=STRATUM_LABELS,
             comparison=SANITIZED_COMPARISONS,
             cell_type=CELL_TYPES,
             **_interaction_kwarg
@@ -271,7 +327,7 @@ rule preprocess_for_nebula:
         min_cells = config["nebula_params"]["min_cells"],
         min_expression = config["nebula_params"]["min_expression"],
         strat_variable = STRATIFY_BY if STRATIFY_BY else "",
-        strat_level = lambda wildcards: wildcards.stratum,
+        strat_level = lambda wildcards: STRATUM_MAP[wildcards.stratum],
         interaction = (lambda wildcards: INTERACTION_MAP[wildcards.interaction] if INTERACTION_MAP[wildcards.interaction] != "none" else "") if HAS_INTERACTIONS else ""
     resources:
         mem_mb = 30000,
