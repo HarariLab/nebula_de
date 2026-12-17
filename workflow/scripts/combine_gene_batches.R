@@ -138,6 +138,18 @@ cat("  SE:", se_contrast_col, "\n")
 cat("  Abs LogFC:", abs_logfc_col, "\n")
 cat("  Neg log10 P:", neg_log10_p_col, "\n")
 
+# Genes whose NEBULA fit did not converge keep their estimates and raw p-values,
+# but get no adjusted p-value and are never called significant.
+if(!"converged" %in% colnames(combined_results) || any(is.na(combined_results$converged))) {
+  stop("Batch results have no convergence information. They were created by an older ",
+       "version of run_nebula_de_batch.R and must be rerun.")
+}
+adjust_converged <- function(p) {
+  p[!combined_results$converged] <- NA
+  p.adjust(p, method = adjust_method)
+}
+cat("\nGenes excluded from the correction (not converged):", sum(!combined_results$converged), "\n")
+
 # Calculate adjusted p-values for the main contrast
 cat("\n=== Calculating adjusted p-values ===\n")
 
@@ -146,10 +158,7 @@ if(!is.na(p_contrast_col) && p_contrast_col %in% colnames(combined_results) &&
   
   # Calculate adjusted p-values for the main contrast
   padj_col_name <- sub("^p_", "padj_", p_contrast_col)
-  combined_results[[padj_col_name]] <- p.adjust(
-    combined_results[[p_contrast_col]], 
-    method = adjust_method
-  )
+  combined_results[[padj_col_name]] <- adjust_converged(combined_results[[p_contrast_col]])
   
   cat("P-value adjustment method:", adjust_method, "\n")
   cat("Created column:", padj_col_name, "\n")
@@ -180,12 +189,14 @@ if(!is.na(p_contrast_col) && p_contrast_col %in% colnames(combined_results) &&
     cat("Significant genes (padj <", fdr_threshold, "):", sum(combined_results$significant, na.rm = TRUE), "\n")
   }
   
+  # Genes without an adjusted p-value are not significant
+  combined_results$significant[is.na(combined_results$significant)] <- FALSE
+
   # Sort by adjusted p-value
   combined_results <- combined_results[order(combined_results[[padj_col_name]]), ]
   
 } else {
-  cat("Warning: No valid p-values found for adjustment\n")
-  combined_results$significant <- FALSE
+  stop("No valid p-values found for the main contrast in ", cell_type, ", ", comparison)
 }
 
 # Also calculate adjusted p-values for all other p-value columns (covariates, intercept)
@@ -200,7 +211,7 @@ for(p_col in other_p_cols) {
   if(!all(is.na(combined_results[[p_col]]))) {
     # Create corresponding padj column
     padj_col <- sub("^p_", "padj_", p_col)
-    combined_results[[padj_col]] <- p.adjust(combined_results[[p_col]], method = adjust_method)
+    combined_results[[padj_col]] <- adjust_converged(combined_results[[p_col]])
     cat("  Created", padj_col, "from", p_col, "\n")
   }
 }

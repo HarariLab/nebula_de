@@ -80,12 +80,15 @@ if(length(batch_genes) == 0 || nrow(count_matrix) == 0) {
   quit(save = "no", status = 0)
 }
 
-# Group cells for NEBULA (if not already grouped)
+# Group cells for NEBULA (if not already grouped).
+# group_cell() reorders cells by individual, so the offset must be passed too:
+# otherwise it keeps the original order and is applied to the wrong cells.
 cat("Preparing data for NEBULA...\n")
 data_summary <- group_cell(
   count = count_matrix,
   id = metadata[[id_column]],
-  pred = design_matrix
+  pred = design_matrix,
+  offset = offset_values
 )
 
 # Handle NULL return from group_cell (means data is already grouped)
@@ -93,7 +96,8 @@ if(is.null(data_summary)) {
   data_summary <- list(
     count = count_matrix,
     id = metadata[[id_column]],
-    pred = design_matrix
+    pred = design_matrix,
+    offset = offset_values
   )
 }
 
@@ -103,13 +107,13 @@ cat("Using model:", model, "with method:", method, "\n")
 
 tryCatch({
   # Run NEBULA with or without offset
-  if(include_offset && !is.null(offset_values)) {
+  if(include_offset && !is.null(data_summary$offset)) {
     cat("Including offset in model\n")
     re <- nebula(
       data_summary$count,
       data_summary$id,
       pred = data_summary$pred,
-      offset = offset_values,
+      offset = data_summary$offset,
       model = model,
       method = method,
       verbose = TRUE
@@ -129,6 +133,12 @@ tryCatch({
   
   # Extract and process results
   results <- re$summary
+
+  # Keep NEBULA's convergence code. Values <= -20 mean the fit may have failed;
+  # combine_gene_batches.R excludes those genes from the multiple testing correction.
+  results$convergence <- re$convergence
+  results$converged <- !is.na(re$convergence) & re$convergence > -20
+  cat("Genes that did not converge:", sum(!results$converged), "\n")
 
   # NEBULA's re$summary contains:
   #   - 'gene'    : character gene names (from rownames(count))
@@ -336,23 +346,18 @@ tryCatch({
   }
   
 }, error = function(e) {
-  cat("Error in NEBULA analysis:", conditionMessage(e), "\n")
-
-  # Build a fallback results frame with NA values for all genes and assign
-  # back to the outer scope so the downstream write.csv can see it.
-  level_clean <- make.names(contrast_level)
-
-  fallback <- data.frame(
-    gene = batch_genes,
-    stringsAsFactors = FALSE
-  )
-  fallback[[paste0("p_comparison_group_", level_clean)]] <- NA_real_
-  fallback[[paste0("log2FC_comparison_group_", level_clean)]] <- NA_real_
-  fallback[[paste0("abs_log2FC_comparison_group_", level_clean)]] <- NA_real_
-  fallback[[paste0("neg_log10_p_comparison_group_", level_clean)]] <- NA_real_
-
-  results <<- fallback
-  cat("Created results with NA values due to error\n")
+  # A batch where every gene is below NEBULA's expression filter is not a
+  # failure: write an empty result, which the combine step skips.
+  if(grepl("No gene passed the filtering", conditionMessage(e), fixed = TRUE)) {
+    cat("No gene in this batch passed NEBULA's expression filter - creating empty results\n")
+    results <<- data.frame(gene = character(0), stringsAsFactors = FALSE)
+  } else {
+    # Any other error must stop the job. Continuing would drop this batch's genes
+    # from the final table and change the multiple testing correction.
+    cat("Error in NEBULA analysis:", conditionMessage(e), "\n")
+    stop("NEBULA failed for ", cell_type, ", ", comparison, ", batch ", batch_number,
+         ": ", conditionMessage(e), call. = FALSE)
+  }
 })
 
 # Save results

@@ -162,7 +162,8 @@ if(include_offset && !(offset_column %in% colnames(metadata))) {
 available_covariates <- covariates[covariates %in% colnames(metadata)]
 missing_covariates <- setdiff(covariates, available_covariates)
 if(length(missing_covariates) > 0) {
-  cat("  Warning: Missing covariates:", paste(missing_covariates, collapse = ", "), "\n")
+  stop("Covariates not found in metadata: ", paste(missing_covariates, collapse = ", "),
+       ". Available columns: ", paste(colnames(metadata), collapse = ", "))
 }
 if(length(available_covariates) > 0) {
   cat("  Available covariates:", paste(available_covariates, collapse = ", "), "\n")
@@ -202,8 +203,8 @@ if(use_custom_genes) {
   custom_genes <- trimws(custom_genes[custom_genes != ""])
   cat("    Genes in custom list:", length(custom_genes), "\n")
   
-  # Intersect with genes in matrix
-  genes_in_matrix <- intersect(custom_genes, rownames(count_matrix))
+  # Keep the matrix genes that are in the custom list, in matrix order
+  genes_in_matrix <- rownames(count_matrix)[rownames(count_matrix) %in% custom_genes]
   genes_missing <- setdiff(custom_genes, rownames(count_matrix))
   
   cat("    Genes found in matrix:", length(genes_in_matrix), "\n")
@@ -223,12 +224,12 @@ if(use_custom_genes) {
   if(min_cells > 0 || min_expression > 0) {
     cat("  Applying expression filters to custom genes...\n")
     # Subset matrix to custom genes first
-    count_matrix_custom <- count_matrix[which(rownames(count_matrix) %in% genes_in_matrix), , drop = FALSE]
+    count_matrix_custom <- count_matrix[genes_in_matrix, , drop = FALSE]
     
     # Apply filtering
     gene_counts <- rowSums(count_matrix_custom > min_expression)
     genes_to_keep_mask <- gene_counts >= min_cells
-    genes_to_test <- genes_in_matrix[genes_to_keep_mask]
+    genes_to_test <- rownames(count_matrix_custom)[genes_to_keep_mask]
     
     cat("    Custom genes after filtering:", length(genes_to_test), "\n")
     cat("    Genes removed by filter:", sum(!genes_to_keep_mask), "\n")
